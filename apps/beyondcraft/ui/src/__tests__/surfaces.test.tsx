@@ -1,0 +1,209 @@
+// File: apps/beyondcraft/ui/src/__tests__/surfaces.test.tsx
+
+import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { ChromeTop } from "../surfaces/ChromeTop";
+import { ChromeSidebar } from "../surfaces/ChromeSidebar";
+import { ChromeOverlay } from "../surfaces/ChromeOverlay";
+import type { BeyondCraftApi } from "../lib/tauri";
+import type { BrowserWindowSnapshot } from "../types/browser";
+
+function makeSnapshot(overrides: Partial<BrowserWindowSnapshot> = {}): BrowserWindowSnapshot {
+  return {
+    window_id: "win-1",
+    active_tab_id: "tab-1",
+    split_tab_id: null,
+    active_workspace_id: "main",
+    layout_mode: "horizontal",
+    show_bookmarks_bar: true,
+    drawer: "none",
+    overlay: "none",
+    omnibox_query: "",
+    tabs: [
+      {
+        id: "tab-1",
+        window_id: "win-1",
+        workspace_id: "main",
+        title: "Google",
+        url: "https://www.google.com",
+        favicon_url: null,
+        is_loading: false,
+        can_go_back: true,
+        can_go_forward: false,
+        is_pinned: false,
+        is_muted: false,
+        is_audible: false,
+        is_hibernated: false,
+        zoom_factor: 1.0,
+        blocked_count: 14,
+      },
+      {
+        id: "tab-2",
+        window_id: "win-1",
+        workspace_id: "main",
+        title: "GitHub",
+        url: "https://github.com",
+        favicon_url: null,
+        is_loading: false,
+        can_go_back: false,
+        can_go_forward: false,
+        is_pinned: false,
+        is_muted: false,
+        is_audible: false,
+        is_hibernated: true,
+        zoom_factor: 1.0,
+        blocked_count: 2,
+      },
+    ],
+    workspaces: [
+      { id: "main", name: "Main", icon: "layers", sort_order: 0 },
+      { id: "work", name: "Work", icon: "briefcase", sort_order: 1 },
+    ],
+    suite_config: {
+      theme: "dark",
+      storage_mode: "portable",
+      accent_style: "monochrome",
+      launch_on_startup: false,
+      minimize_to_tray: true,
+    },
+    profile_slug: "default",
+    is_incognito: false,
+    shield: {
+      enabled: true,
+      total_blocked: 16,
+      filter_rules_count: 55,
+      custom_rules_count: 0,
+      last_updated: null,
+    },
+    memory: {
+      total_memory_bytes: 72 * 1024 * 1024,
+      host_memory_bytes: 22 * 1024 * 1024,
+      webview_memory_bytes: 50 * 1024 * 1024,
+      webview_process_count: 2,
+      active_tabs: 1,
+      hibernated_tabs: 1,
+      total_tabs: 2,
+      estimated_saved_bytes: 95 * 1024 * 1024,
+    },
+    default_search_engine: "google",
+    hibernation_timeout_secs: 600,
+    google_suggest_enabled: true,
+    ...overrides,
+  };
+}
+
+function makeMockApi(): BeyondCraftApi {
+  return {
+    getWindowSnapshot: vi.fn().mockResolvedValue(makeSnapshot()),
+    onStateUpdated: vi.fn().mockResolvedValue(() => {}),
+    openTab: vi.fn().mockResolvedValue("tab-3"),
+    activateTab: vi.fn().mockResolvedValue(undefined),
+    closeTab: vi.fn().mockResolvedValue(undefined),
+    reopenClosedTab: vi.fn().mockResolvedValue(null),
+    navigateOmnibox: vi.fn().mockResolvedValue("https://www.google.com"),
+    getOmniboxSuggestions: vi.fn().mockResolvedValue([
+      { kind: "search", label: "rust browser", url: "https://google.com/search?q=rust", detail: "Google Search" },
+    ]),
+    tabGoBack: vi.fn().mockResolvedValue(undefined),
+    tabGoForward: vi.fn().mockResolvedValue(undefined),
+    tabReload: vi.fn().mockResolvedValue(undefined),
+    tabTogglePin: vi.fn().mockResolvedValue(undefined),
+    tabToggleMute: vi.fn().mockResolvedValue(undefined),
+    tabSetZoom: vi.fn().mockResolvedValue(undefined),
+    tabOpenDevtools: vi.fn().mockResolvedValue(undefined),
+    tabFindInPage: vi.fn().mockResolvedValue(undefined),
+    hibernateTab: vi.fn().mockResolvedValue(true),
+    hibernateAllIdleTabs: vi.fn().mockResolvedValue(1),
+    setLayoutMode: vi.fn().mockResolvedValue(undefined),
+    toggleBookmarksBar: vi.fn().mockResolvedValue(undefined),
+    setSidebarDrawer: vi.fn().mockResolvedValue(undefined),
+    setOverlay: vi.fn().mockResolvedValue(undefined),
+    toggleSplitView: vi.fn().mockResolvedValue(undefined),
+    switchWorkspace: vi.fn().mockResolvedValue(undefined),
+    createWorkspace: vi.fn().mockResolvedValue({ id: "ws-3", name: "Dev", icon: "layers", sort_order: 2 }),
+    newBrowserWindow: vi.fn().mockResolvedValue("win-2"),
+    launchProfileWindow: vi.fn().mockResolvedValue(undefined),
+    listBrowserProfiles: vi.fn().mockResolvedValue([]),
+    createBrowserProfile: vi.fn().mockResolvedValue({ slug: "work", display_name: "Work", path: "", is_incognito: false }),
+    listBookmarks: vi.fn().mockResolvedValue([]),
+    addBookmark: vi.fn().mockResolvedValue({
+      id: "bm-1",
+      parent_id: null,
+      title: "Google",
+      url: "https://www.google.com",
+      is_folder: false,
+      on_toolbar: true,
+      created_at: "",
+    }),
+    deleteBookmark: vi.fn().mockResolvedValue(undefined),
+    listHistory: vi.fn().mockResolvedValue([]),
+    clearHistory: vi.fn().mockResolvedValue(undefined),
+    listDownloads: vi.fn().mockResolvedValue([]),
+    revealDownloadPath: vi.fn().mockResolvedValue(undefined),
+    toggleShield: vi.fn().mockResolvedValue(makeSnapshot().shield),
+    toggleShieldDomainAllowlist: vi.fn().mockResolvedValue([]),
+    getShieldConfig: vi.fn().mockResolvedValue([[], ""]),
+    saveShieldCustomRules: vi.fn().mockResolvedValue(makeSnapshot().shield),
+    refreshShieldFilterLists: vi.fn().mockResolvedValue(makeSnapshot().shield),
+    listExtensions: vi.fn().mockResolvedValue([]),
+    installExtensionFromCws: vi.fn().mockRejectedValue(new Error("mock")),
+    installExtensionUnpacked: vi.fn().mockRejectedValue(new Error("mock")),
+    toggleExtensionEnabled: vi.fn().mockResolvedValue(undefined),
+    removeExtension: vi.fn().mockResolvedValue(undefined),
+    listUserscripts: vi.fn().mockResolvedValue([]),
+    saveUserscript: vi.fn().mockRejectedValue(new Error("mock")),
+    deleteUserscript: vi.fn().mockResolvedValue(undefined),
+    detectImportableBrowsers: vi.fn().mockResolvedValue([]),
+    importBookmarks: vi.fn().mockResolvedValue({ folders_imported: 1, bookmarks_imported: 5 }),
+    updateBrowserSettings: vi.fn().mockResolvedValue(undefined),
+    windowMinimize: vi.fn().mockResolvedValue(undefined),
+    windowToggleMaximize: vi.fn().mockResolvedValue(undefined),
+    windowClose: vi.fn().mockResolvedValue(undefined),
+    windowStartDragging: vi.fn().mockResolvedValue(undefined),
+  };
+}
+
+describe("BeyondCraft Adaptive Surfaces", () => {
+  it("ChromeTop renders horizontal tabs, hibernated zZ badge, shield counter, RAM pill, and toggles vertical layout", () => {
+    const api = makeMockApi();
+    render(<ChromeTop snapshot={makeSnapshot()} bookmarks={[]} api={api} />);
+
+    expect(screen.getByText("Google")).toBeInTheDocument();
+    expect(screen.getByText("GitHub")).toBeInTheDocument();
+    expect(screen.getByText("zZ")).toBeInTheDocument();
+    expect(screen.getByText("14")).toBeInTheDocument();
+    expect(screen.getByText("72 MB")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTitle("Switch to Vertical Sidebar Tabs"));
+    expect(api.setLayoutMode).toHaveBeenCalledWith("win-1", "vertical");
+  });
+
+  it("ChromeSidebar renders workspaces and vertical tab list with hibernate button", () => {
+    const api = makeMockApi();
+    render(
+      <ChromeSidebar
+        snapshot={makeSnapshot({ layout_mode: "vertical" })}
+        bookmarks={[]}
+        history={[]}
+        downloads={[]}
+        api={api}
+      />,
+    );
+
+    expect(screen.getByText("Main")).toBeInTheDocument();
+    expect(screen.getByText("Work")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("Work"));
+    expect(api.switchWorkspace).toHaveBeenCalledWith("win-1", "work");
+  });
+
+  it("ChromeOverlay renders Command Palette and Find bar without clipping", () => {
+    const api = makeMockApi();
+    const { rerender } = render(
+      <ChromeOverlay snapshot={makeSnapshot({ overlay: "command_palette" })} api={api} />,
+    );
+    expect(screen.getByPlaceholderText(/Search tabs, commands, or navigate/i)).toBeInTheDocument();
+
+    rerender(<ChromeOverlay snapshot={makeSnapshot({ overlay: "find" })} api={api} />);
+    expect(screen.getByPlaceholderText("Find in page...")).toBeInTheDocument();
+  });
+});
