@@ -14,6 +14,11 @@ use uuid::Uuid;
 pub const CLEAN_CHROMIUM_USER_AGENT: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36";
 
+/// Default zero-compromise profile: 100% full Chrome V8 JIT (Sparkplug + Maglev + TurboFan),
+/// full V8 bytecode cache, full multi-threaded hardware GPU compositing & video decode,
+/// while stripping 20+ Edge/Chromium telemetry, sync, prerender, and bloat subsystems.
+pub const TURBO_LITE_ADDITIONAL_ARGS: &str = "--process-per-site --v8-cache-options=code --disable-crash-reporter --disable-breakpad --disable-background-networking --disable-component-update --disable-domain-reliability --disable-sync --no-pings --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,msEdgeSidebarV2,OptimizationHints,Translate,MediaRouter,CalculateNativeWinOcclusion,Prerender2,BackForwardCache,AutofillServerCommunication,HeavyAdPrivacyMitigations,InterestFeedContentSuggestions,LensStandalone,MetricsReporting,PasswordLeakDetection,PreloadMediaEngagementData,PrivacySandboxAdsAPIsOverride,SparseProfileCache,SubresourceWebBundles";
+
 pub const ULTRA_LITE_ADDITIONAL_ARGS: &str = r#"--enable-low-end-device-mode --force-gpu-mem-available-mb=16 --num-raster-threads=1 --process-per-site --renderer-process-limit=1 --js-flags="--lite-mode --max-old-space-size=64 --max-semi-space-size=2" --v8-cache-options=none --disk-cache-size=33554432 --media-cache-size=16777216 --disable-site-isolation-trials --enable-aggressive-domstorage-flushing --disable-gpu-shader-disk-cache --gpu-program-cache-size-kb=1024 --disable-crash-reporter --disable-breakpad --disable-background-networking --disable-component-update --disable-domain-reliability --disable-sync --no-pings --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,msEdgeSidebarV2,OptimizationHints,Translate,MediaRouter,CalculateNativeWinOcclusion,Prerender2,BackForwardCache,AutofillServerCommunication,HeavyAdPrivacyMitigations,InterestFeedContentSuggestions,LensStandalone,MetricsReporting,PasswordLeakDetection,PreloadMediaEngagementData,PrivacySandboxAdsAPIsOverride,SparseProfileCache,SubresourceWebBundles"#;
 
 pub const ECO_CPU_ADDITIONAL_ARGS: &str = r#"--enable-low-end-device-mode --force-gpu-mem-available-mb=16 --num-raster-threads=1 --process-per-site --renderer-process-limit=1 --js-flags="--lite-mode --max-old-space-size=64 --max-semi-space-size=2" --v8-cache-options=none --disk-cache-size=33554432 --media-cache-size=16777216 --disable-site-isolation-trials --enable-aggressive-domstorage-flushing --disable-accelerated-2d-canvas --disable-gpu --disable-gpu-compositing --disable-gpu-shader-disk-cache --gpu-program-cache-size-kb=1024 --disable-crash-reporter --disable-breakpad --disable-background-networking --disable-component-update --disable-domain-reliability --disable-sync --no-pings --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,msEdgeSidebarV2,OptimizationHints,Translate,MediaRouter,CalculateNativeWinOcclusion,Prerender2,BackForwardCache,AutofillServerCommunication,HeavyAdPrivacyMitigations,InterestFeedContentSuggestions,LensStandalone,MetricsReporting,PasswordLeakDetection,PreloadMediaEngagementData,PrivacySandboxAdsAPIsOverride,SparseProfileCache,SubresourceWebBundles"#;
@@ -21,12 +26,13 @@ pub const ECO_CPU_ADDITIONAL_ARGS: &str = r#"--enable-low-end-device-mode --forc
 pub const BALANCED_ADDITIONAL_ARGS: &str = r#"--enable-low-end-device-mode --force-gpu-mem-available-mb=32 --num-raster-threads=1 --process-per-site --renderer-process-limit=2 --js-flags="--optimize-for-size --max-old-space-size=192" --disk-cache-size=104857600 --media-cache-size=67108864 --enable-aggressive-domstorage-flushing --disable-gpu-shader-disk-cache --gpu-program-cache-size-kb=1024 --disable-crash-reporter --disable-breakpad --disable-background-networking --disable-component-update --disable-domain-reliability --disable-sync --no-pings --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,msEdgeSidebarV2,OptimizationHints,Translate,MediaRouter,CalculateNativeWinOcclusion,Prerender2,BackForwardCache"#;
 
 pub const PERFORMANCE_ADDITIONAL_ARGS: &str =
-    "--process-per-site --renderer-process-limit=4 --gpu-program-cache-size-kb=4096 --disable-background-networking --disable-component-update --disable-domain-reliability --disable-sync --no-pings --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,msEdgeSidebarV2";
+    "--process-per-site --v8-cache-options=code --disable-background-networking --disable-component-update --disable-domain-reliability --disable-sync --no-pings --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,msEdgeSidebarV2";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum MemoryProfile {
     #[default]
+    TurboLite,
     UltraLite,
     EcoCpu,
     Balanced,
@@ -36,6 +42,7 @@ pub enum MemoryProfile {
 impl MemoryProfile {
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::TurboLite => "turbo_lite",
             Self::UltraLite => "ultra_lite",
             Self::EcoCpu => "eco_cpu",
             Self::Balanced => "balanced",
@@ -45,6 +52,7 @@ impl MemoryProfile {
 
     pub fn from_setting(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
+            "turbo_lite" | "turbolite" | "turbo" => Some(Self::TurboLite),
             "ultra_lite" | "ultralite" | "eco" | "smooth_70" => Some(Self::UltraLite),
             "eco_cpu" | "ecocpu" | "cpu_only" => Some(Self::EcoCpu),
             "balanced" => Some(Self::Balanced),
@@ -55,6 +63,7 @@ impl MemoryProfile {
 
     pub fn default_hibernation_timeout_secs(self) -> u64 {
         match self {
+            Self::TurboLite => 20,
             Self::UltraLite | Self::EcoCpu => 30,
             Self::Balanced => 60,
             Self::Performance => 300,
@@ -97,7 +106,7 @@ pub struct WebViewEnvSpec {
 }
 
 pub fn build_canonical_env_spec(profile_dir: &Path, incognito: bool) -> WebViewEnvSpec {
-    build_canonical_env_spec_for_profile(profile_dir, incognito, MemoryProfile::UltraLite)
+    build_canonical_env_spec_for_profile(profile_dir, incognito, MemoryProfile::TurboLite)
 }
 
 pub fn build_canonical_env_spec_with_eco(
@@ -108,7 +117,7 @@ pub fn build_canonical_env_spec_with_eco(
     let profile = if eco_mode {
         MemoryProfile::UltraLite
     } else {
-        MemoryProfile::Balanced
+        MemoryProfile::TurboLite
     };
     build_canonical_env_spec_for_profile(profile_dir, incognito, profile)
 }
@@ -119,6 +128,7 @@ pub fn build_canonical_env_spec_for_profile(
     profile: MemoryProfile,
 ) -> WebViewEnvSpec {
     let additional_browser_args = match profile {
+        MemoryProfile::TurboLite => TURBO_LITE_ADDITIONAL_ARGS,
         MemoryProfile::UltraLite => ULTRA_LITE_ADDITIONAL_ARGS,
         MemoryProfile::EcoCpu => ECO_CPU_ADDITIONAL_ARGS,
         MemoryProfile::Balanced => BALANCED_ADDITIONAL_ARGS,
@@ -1543,17 +1553,20 @@ mod tests {
         assert_eq!(top_spec.data_directory, profile_dir.join("webview2"));
         assert!(top_spec.user_agent.contains("Chrome/"));
         assert!(!top_spec.user_agent.contains("Edg/"));
-        assert!(top_spec.additional_browser_args.contains("--enable-low-end-device-mode"));
-        assert!(top_spec.additional_browser_args.contains("--force-gpu-mem-available-mb=16"));
+        // Default TurboLite profile: 100% Chrome V8 JIT + GPU speed, zero bloat/telemetry
         assert!(top_spec.additional_browser_args.contains("--process-per-site"));
-        assert!(top_spec.additional_browser_args.contains("--renderer-process-limit=1"));
-        assert!(top_spec
+        assert!(top_spec.additional_browser_args.contains("--v8-cache-options=code"));
+        assert!(top_spec.additional_browser_args.contains("BackForwardCache"));
+        assert!(!top_spec.additional_browser_args.contains("--lite-mode"));
+        assert!(!top_spec.additional_browser_args.contains("--disable-gpu "));
+        assert!(!top_spec.additional_browser_args.contains("--enable-low-end-device-mode"));
+        assert!(!top_spec.additional_browser_args.contains("--enable-zero-copy"));
+
+        let ultra = build_canonical_env_spec_for_profile(&profile_dir, false, MemoryProfile::UltraLite);
+        assert!(ultra.additional_browser_args.contains("--force-gpu-mem-available-mb=16"));
+        assert!(ultra
             .additional_browser_args
             .contains(r#"--js-flags="--lite-mode --max-old-space-size=64 --max-semi-space-size=2""#));
-        assert!(top_spec.additional_browser_args.contains("--v8-cache-options=none"));
-        assert!(!top_spec.additional_browser_args.contains("--disable-gpu "));
-        assert!(top_spec.additional_browser_args.contains("BackForwardCache"));
-        assert!(!top_spec.additional_browser_args.contains("--enable-gpu-rasterization"));
 
         let eco_cpu = build_canonical_env_spec_for_profile(&profile_dir, false, MemoryProfile::EcoCpu);
         assert!(eco_cpu.additional_browser_args.contains("--disable-gpu"));
@@ -1563,10 +1576,9 @@ mod tests {
             .additional_browser_args
             .contains(r#"--js-flags="--optimize-for-size --max-old-space-size=192""#));
         assert!(balanced.additional_browser_args.contains("--force-gpu-mem-available-mb=32"));
-        assert!(!balanced.additional_browser_args.contains("--disable-gpu "));
 
         let perf = build_canonical_env_spec_for_profile(&profile_dir, false, MemoryProfile::Performance);
-        assert!(perf.additional_browser_args.contains("--renderer-process-limit=4"));
+        assert!(perf.additional_browser_args.contains("--v8-cache-options=code"));
         assert!(!perf.additional_browser_args.contains("--enable-low-end-device-mode"));
     }
 

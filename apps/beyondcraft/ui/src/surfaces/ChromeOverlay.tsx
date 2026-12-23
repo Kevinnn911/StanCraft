@@ -391,13 +391,15 @@ export function ChromeOverlay({ snapshot, api }: ChromeOverlayProps): JSX.Elemen
             </div>
             <div className="flex items-center gap-1.5">
               <Badge tone="neutral">
-                {snapshot.memory_profile === "ultra_lite"
-                  ? "Smooth 70 MB"
-                  : snapshot.memory_profile === "eco_cpu"
-                    ? "Eco CPU"
-                    : snapshot.memory_profile === "balanced"
-                      ? "Balanced"
-                      : "Performance"}
+                {snapshot.memory_profile === "turbo_lite"
+                  ? "Turbo Lite"
+                  : snapshot.memory_profile === "ultra_lite"
+                    ? "Strict 70 MB"
+                    : snapshot.memory_profile === "eco_cpu"
+                      ? "Eco CPU"
+                      : snapshot.memory_profile === "balanced"
+                        ? "Balanced"
+                        : "Performance"}
               </Badge>
               <Badge tone="ok">
                 {snapshot.max_ram_budget_mb > 0

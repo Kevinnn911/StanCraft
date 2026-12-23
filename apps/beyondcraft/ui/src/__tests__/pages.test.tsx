@@ -86,12 +86,12 @@ const snapshot: BrowserWindowSnapshot = {
     governor_active: true,
   },
   default_search_engine: "google",
-  hibernation_timeout_secs: 30,
+  hibernation_timeout_secs: 20,
   google_suggest_enabled: true,
-  memory_profile: "ultra_lite",
-  eco_mode: true,
+  memory_profile: "turbo_lite",
+  eco_mode: false,
   max_tabs_per_window: 10,
-  max_ram_budget_mb: 70,
+  max_ram_budget_mb: 0,
   notice: null,
 };
 
@@ -231,10 +231,10 @@ describe("BeyondCraft Internal Pages", () => {
       memoryProfile: "balanced",
     });
 
-    fireEvent.click(screen.getByRole("button", { name: /60 MB \(Extreme\)/i }));
+    fireEvent.click(screen.getByRole("button", { name: /70 MB Hard Cap/i }));
     expect(api.updateBrowserSettings).toHaveBeenCalledWith({
       windowId: "win-1",
-      maxRamBudgetMb: 60,
+      maxRamBudgetMb: 70,
     });
 
     fireEvent.click(screen.getByRole("button", { name: /5 Tabs/i }));

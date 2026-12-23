@@ -217,8 +217,8 @@ pub fn run() {
                         }
                     }
 
-                    // Time-based hibernation check every 30s (15 * 2s)
-                    if tick_count.is_multiple_of(15) {
+                    // Time-based hibernation check every 10s (5 * 2s)
+                    if tick_count.is_multiple_of(5) {
                         let _ = st_hib.run_auto_hibernation(&app_hib, false);
                     }
                 }

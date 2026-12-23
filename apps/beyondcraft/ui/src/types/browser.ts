@@ -4,7 +4,7 @@ import type { ThemeMode } from "@stancraft/ui";
 
 export type LayoutMode = "horizontal" | "vertical" | "zen";
 export type SidebarDrawer = "none" | "bookmarks" | "history" | "downloads" | "extensions";
-export type MemoryProfile = "ultra_lite" | "eco_cpu" | "balanced" | "performance";
+export type MemoryProfile = "turbo_lite" | "ultra_lite" | "eco_cpu" | "balanced" | "performance";
 export type OverlayKind =
   | "none"
   | "omnibox"

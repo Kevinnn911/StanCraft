@@ -209,24 +209,25 @@ impl BrowserState {
             .flatten()
             .unwrap_or_else(|| "google".to_string());
 
+        // One-time migration to v4 zero-compromise TurboLite default (100% Chrome V8 JIT + GPU speed,
+        // zero kernel paging throttle on active tab, 0 MB deep-discard on background tabs after 20s).
+        if !is_incognito {
+            let perf_ver = db.get_setting("perf_profile_version").ok().flatten();
+            if perf_ver.as_deref() != Some("4") {
+                let _ = db.set_setting("memory_profile", MemoryProfile::TurboLite.as_str());
+                let _ = db.set_setting("max_ram_budget_mb", "0");
+                let _ = db.set_setting("hibernation_timeout_secs", "20");
+                let _ = db.set_setting("eco_mode", "false");
+                let _ = db.set_setting("perf_profile_version", "4");
+            }
+        }
+
         let memory_profile = db
             .get_setting("memory_profile")
             .ok()
             .flatten()
             .and_then(|v| MemoryProfile::from_setting(&v))
-            .unwrap_or_else(|| {
-                let legacy_eco = db
-                    .get_setting("eco_mode")
-                    .ok()
-                    .flatten()
-                    .map(|v| v != "false")
-                    .unwrap_or(true);
-                if legacy_eco {
-                    MemoryProfile::UltraLite
-                } else {
-                    MemoryProfile::Balanced
-                }
-            });
+            .unwrap_or(MemoryProfile::TurboLite);
 
         let hibernation_timeout_secs = db
             .get_setting("hibernation_timeout_secs")
@@ -256,7 +257,7 @@ impl BrowserState {
             .flatten()
             .and_then(|v| v.parse::<u64>().ok())
             .map(|mb| if mb == 0 { 0 } else { mb.clamp(50, 512) })
-            .unwrap_or(70);
+            .unwrap_or(0);
 
         let workspaces_cache = db.list_workspaces().unwrap_or_default();
         let enabled_userscripts = db
@@ -345,15 +346,20 @@ impl BrowserState {
         });
     }
 
-    /// Under strict <=100 MB budgets, captures `scrollY` on inactive tabs and deep-discards them
-    /// (0.0 MB RAM) after a 3s quick-switch grace window (or 250ms when RAM is near the cap).
+    /// Captures `scrollY` on inactive tabs and deep-discards them (0.0 MB RAM) after a smooth grace
+    /// window: 3s (or 250ms under pressure) when a hard <=100 MB cap is enabled, or 15s in TurboLite
+    /// so rapid tab-switching stays 0 ms instant while 10 open tabs never bloat like Chrome.
     pub fn schedule_background_tab_discard(
         self: &Arc<Self>,
         app: AppHandle,
         window_id: String,
     ) {
         let budget = self.max_ram_budget_mb.load(Ordering::Relaxed);
-        if budget == 0 || budget > 100 {
+        let timeout_secs = self.hibernation_timeout_secs.load(Ordering::Relaxed);
+        if budget == 0 && timeout_secs == 0 {
+            return;
+        }
+        if budget > 100 && timeout_secs > 60 {
             return;
         }
 
@@ -392,13 +398,19 @@ impl BrowserState {
             }
         }
 
-        let current_mem = collect_browser_memory_snapshot(1, 0, bg_live.len() + 1, budget);
-        let delay_ms = if current_mem.total_memory_bytes
-            >= budget.saturating_sub(12).saturating_mul(1024 * 1024)
-        {
-            250
+        let delay_ms = if budget > 0 && budget <= 100 {
+            let current_mem = collect_browser_memory_snapshot(1, 0, bg_live.len() + 1, budget);
+            if current_mem.total_memory_bytes
+                >= budget.saturating_sub(12).saturating_mul(1024 * 1024)
+            {
+                250
+            } else {
+                3000
+            }
         } else {
-            3000
+            // TurboLite full-speed mode: 15s grace so quick tab-switching is 0ms instant,
+            // then deep-discard inactive background tabs cleanly to 0.0 MB!
+            timeout_secs.clamp(5, 15).saturating_mul(1000)
         };
 
         let gen = self.bg_discard_generation.fetch_add(1, Ordering::AcqRel) + 1;
@@ -1424,8 +1436,6 @@ impl BrowserState {
         let budget = self.max_ram_budget_mb.load(Ordering::Relaxed);
         if budget > 0 {
             let _ = enforce_process_tree_ram_cap(budget);
-        } else {
-            let _ = purge_process_tree_working_set();
         }
         self.emit_window_state(app, &window_id);
         true
@@ -1598,15 +1608,15 @@ mod tests {
     }
 
     #[test]
-    fn default_memory_profile_is_ultra_lite_with_30s_hibernation() {
+    fn default_memory_profile_is_turbo_lite_full_speed_zero_throttle() {
         let suite = TempDir::new().expect("suite");
         let appdata = TempDir::new().expect("appdata");
         let paths = resolve_suite_paths(suite.path(), appdata.path()).expect("paths");
         let st = BrowserState::new(paths, "default".to_string(), false).expect("state");
-        assert_eq!(*st.memory_profile.read().expect("mp"), MemoryProfile::UltraLite);
-        assert_eq!(st.hibernation_timeout_secs.load(Ordering::Relaxed), 30);
+        assert_eq!(*st.memory_profile.read().expect("mp"), MemoryProfile::TurboLite);
+        assert_eq!(st.hibernation_timeout_secs.load(Ordering::Relaxed), 20);
         assert_eq!(st.max_tabs_per_window.load(Ordering::Relaxed), 10);
-        assert_eq!(st.max_ram_budget_mb.load(Ordering::Relaxed), 70);
+        assert_eq!(st.max_ram_budget_mb.load(Ordering::Relaxed), 0);
     }
 
     #[test]

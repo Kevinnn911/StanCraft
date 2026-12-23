@@ -6,8 +6,8 @@ import { formatRam, type BeyondCraftApi } from "../lib/tauri";
 import type { BrowserWindowSnapshot, MemoryProfile } from "../types/browser";
 
 const TIMEOUT_OPTIONS = [
-  { secs: 30, label: "30s (Ultra)" },
-  { secs: 45, label: "45s" },
+  { secs: 20, label: "20s (Turbo)" },
+  { secs: 30, label: "30s" },
   { secs: 60, label: "1 min" },
   { secs: 120, label: "2 min" },
   { secs: 300, label: "5 min" },
@@ -15,10 +15,10 @@ const TIMEOUT_OPTIONS = [
 ];
 
 const RAM_CEILING_OPTIONS = [
+  { mb: 0, label: "Smart Auto (Zero Lag)" },
+  { mb: 70, label: "70 MB Hard Cap" },
+  { mb: 100, label: "100 MB Hard Cap" },
   { mb: 60, label: "60 MB (Extreme)" },
-  { mb: 70, label: "70 MB (Default)" },
-  { mb: 100, label: "100 MB" },
-  { mb: 0, label: "Uncapped" },
 ];
 
 const MAX_TABS_OPTIONS = [
@@ -35,28 +35,34 @@ const MEMORY_PROFILES: {
   details: string;
 }[] = [
   {
+    id: "turbo_lite",
+    title: "Turbo Lite (Default)",
+    subtitle: "100% Chrome Speed · Zero Bloat",
+    details: "Full V8 JIT (Maglev/TurboFan) + bytecode cache + full HW GPU, strips 20+ bloat subsystems + 0 MB background tabs.",
+  },
+  {
     id: "ultra_lite",
-    title: "Smooth 70 MB (Default)",
-    subtitle: "GPU-Capped + Kernel Guard",
-    details: "Hardware GPU (16 MB cap) + V8 64 MB lite-mode, 1 renderer, instant 0 MB background discard.",
+    title: "Strict 70 MB Mode",
+    subtitle: "Low-RAM Capped GPU",
+    details: "GPU capped at 16 MB + V8 64 MB lite-mode, 1 renderer. Lowest RAM; trades some JS JIT speed.",
   },
   {
     id: "eco_cpu",
     title: "Eco CPU-Only",
     subtitle: "Minimum Idle RAM",
-    details: "Disables GPU compositing (--disable-gpu) for older GPUs and ultra-low idle RAM.",
+    details: "Disables GPU compositing (--disable-gpu) for older GPUs and minimal idle RAM.",
   },
   {
     id: "balanced",
     title: "Balanced",
-    subtitle: "Smooth GPU + Low RAM",
+    subtitle: "Light GPU + Optimize-for-Size",
     details: "Hardware GPU (32 MB pool), V8 192 MB optimize-for-size, up to 2 renderers, 60s sleep.",
   },
   {
     id: "performance",
     title: "Performance",
-    subtitle: "Full WebGL & 4K Video",
-    details: "Full GPU acceleration, standard V8 JIT, up to 4 renderers, 5 min sleep.",
+    subtitle: "Max Multi-Tab Concurrency",
+    details: "Full GPU + full V8 JIT with 5-minute tab sleep for heavy simultaneous multi-tab workloads.",
   },
 ];
 

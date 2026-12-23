@@ -73,7 +73,9 @@ export function NewTabPage({
                 <h1 className="text-lg font-semibold tracking-tight text-sc-fg">BeyondCraft</h1>
                 {ramBudgetMb > 0 ? (
                   <Badge tone="ok">{ramBudgetMb} MB Guard</Badge>
-                ) : null}
+                ) : (
+                  <Badge tone="ok">Turbo Lite · 100% Speed</Badge>
+                )}
               </div>
               <p className="mt-0.5 font-mono text-2xs uppercase tracking-widest text-sc-fg-muted">
                 {snapshot.is_incognito
@@ -118,9 +120,13 @@ export function NewTabPage({
             <div className="flex items-center justify-between text-2xs text-sc-fg-muted">
               <span className="inline-flex items-center gap-1.5">
                 <Cpu className="h-3.5 w-3.5 text-sc-fg" />
-                <span>RAM Guard</span>
+                <span>{ramBudgetMb > 0 ? "RAM Guard" : "Live Browser RAM"}</span>
               </span>
-              {ramBudgetMb > 0 ? <span className="text-sc-ok">{ramPct}%</span> : null}
+              {ramBudgetMb > 0 ? (
+                <span className="text-sc-ok">{ramPct}%</span>
+              ) : (
+                <span className="text-sc-ok">Full JIT</span>
+              )}
             </div>
             <div className="mt-1.5 text-base font-semibold text-sc-fg">
               {ramBudgetMb > 0
@@ -136,7 +142,9 @@ export function NewTabPage({
                   style={{ width: `${ramPct}%` }}
                 />
               </div>
-            ) : null}
+            ) : (
+              <div className="mt-1.5 text-2xs text-sc-fg-muted">Zero-bloat Chrome engine</div>
+            )}
           </Card>
 
           <Card className="p-3.5 transition-colors hover:border-sc-border-strong">

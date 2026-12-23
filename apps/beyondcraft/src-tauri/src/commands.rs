@@ -1108,7 +1108,7 @@ pub fn update_browser_settings(
             if eco {
                 MemoryProfile::UltraLite
             } else {
-                MemoryProfile::Balanced
+                MemoryProfile::TurboLite
             }
         })
     });

@@ -98,7 +98,7 @@ export function ChromeTop({ snapshot, bookmarks, api }: ChromeTopProps): JSX.Ele
   const ramPct = ramBudgetMb > 0 ? Math.min(100, (totalRamMb / ramBudgetMb) * 100) : 0;
   const ramDotClass =
     ramBudgetMb === 0
-      ? "bg-sc-fg-muted"
+      ? "bg-sc-ok"
       : ramPct >= 92
         ? "bg-sc-warn"
         : ramPct >= 75
