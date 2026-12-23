@@ -1,0 +1,76 @@
+/* File: packages/stancraft-ui/src/styles/theme.css */
+
+:root,
+[data-theme="dark"] {
+  --sc-bg: #09090b;
+  --sc-surface: #111113;
+  --sc-hover: #18181b;
+  --sc-active: #27272a;
+  --sc-border: #27272a;
+  --sc-border-strong: #3f3f46;
+  --sc-fg: #fafafa;
+  --sc-fg-secondary: #a1a1aa;
+  --sc-fg-muted: #71717a;
+  --sc-accent-bg: #fafafa;
+  --sc-accent-fg: #09090b;
+  --sc-ok: #22c55e;
+  --sc-warn: #f59e0b;
+  --sc-err: #ef4444;
+  color-scheme: dark;
+}
+
+[data-theme="light"] {
+  --sc-bg: #ffffff;
+  --sc-surface: #f4f4f5;
+  --sc-hover: #e4e4e7;
+  --sc-active: #d4d4d8;
+  --sc-border: #e4e4e7;
+  --sc-border-strong: #a1a1aa;
+  --sc-fg: #09090b;
+  --sc-fg-secondary: #3f3f46;
+  --sc-fg-muted: #71717a;
+  --sc-accent-bg: #09090b;
+  --sc-accent-fg: #fafafa;
+  --sc-ok: #16a34a;
+  --sc-warn: #d97706;
+  --sc-err: #dc2626;
+  color-scheme: light;
+}
+
+* {
+  box-sizing: border-box;
+  border-color: var(--sc-border);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: var(--sc-bg);
+  color: var(--sc-fg);
+  font-family: "Segoe UI Variable", "Segoe UI", "Inter", system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+input,
+textarea,
+[data-selectable="true"] {
+  user-select: text;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--sc-border-strong);
+  border-radius: 3px;
+}
