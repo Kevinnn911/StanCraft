@@ -209,16 +209,15 @@ impl BrowserState {
             .flatten()
             .unwrap_or_else(|| "google".to_string());
 
-        // One-time migration to v4 zero-compromise TurboLite default (100% Chrome V8 JIT + GPU speed,
-        // zero kernel paging throttle on active tab, 0 MB deep-discard on background tabs after 20s).
+        // One-time migration to v5: TurboLite full Chrome speed + auto-hibernation OFF (0ms instant tab switching)
         if !is_incognito {
             let perf_ver = db.get_setting("perf_profile_version").ok().flatten();
-            if perf_ver.as_deref() != Some("4") {
+            if perf_ver.as_deref() != Some("5") {
                 let _ = db.set_setting("memory_profile", MemoryProfile::TurboLite.as_str());
                 let _ = db.set_setting("max_ram_budget_mb", "0");
-                let _ = db.set_setting("hibernation_timeout_secs", "20");
+                let _ = db.set_setting("hibernation_timeout_secs", "0");
                 let _ = db.set_setting("eco_mode", "false");
-                let _ = db.set_setting("perf_profile_version", "4");
+                let _ = db.set_setting("perf_profile_version", "5");
             }
         }
 
@@ -376,9 +375,8 @@ impl BrowserState {
         });
     }
 
-    /// Captures `scrollY` on inactive tabs and deep-discards them (0.0 MB RAM) after a smooth grace
-    /// window: 3s (or 250ms under pressure) when a hard <=100 MB cap is enabled, or 15s in TurboLite
-    /// so rapid tab-switching stays 0 ms instant while 10 open tabs never bloat like Chrome.
+    /// Only runs background tab deep-discard when auto-hibernation is explicitly enabled (`timeout > 0`).
+    /// When `hibernation_timeout_secs == 0` (default), all tabs stay live for 0 ms instant switching!
     pub fn schedule_background_tab_discard(
         self: &Arc<Self>,
         app: AppHandle,
@@ -386,7 +384,7 @@ impl BrowserState {
     ) {
         let budget = self.max_ram_budget_mb.load(Ordering::Relaxed);
         let timeout_secs = self.hibernation_timeout_secs.load(Ordering::Relaxed);
-        if budget == 0 && timeout_secs == 0 {
+        if timeout_secs == 0 {
             return;
         }
         if budget > 100 && timeout_secs > 60 {
@@ -924,6 +922,7 @@ impl BrowserState {
             saved_tabs
         };
 
+        let sleep_enabled = self.hibernation_timeout_secs.load(Ordering::Relaxed) > 0;
         let last_idx = records.len().saturating_sub(1);
         for (idx, rec) in records.into_iter().enumerate() {
             let ws = if valid_workspaces.contains(&rec.workspace_id) {
@@ -931,10 +930,12 @@ impl BrowserState {
             } else {
                 "main".to_string()
             };
-            if idx == last_idx {
-                if let Ok(mut wins) = self.windows.lock() {
-                    if let Some(w) = wins.get_mut(&wid) {
-                        w.active_workspace_id = ws.clone();
+            if idx == last_idx || !sleep_enabled {
+                if idx == last_idx {
+                    if let Ok(mut wins) = self.windows.lock() {
+                        if let Some(w) = wins.get_mut(&wid) {
+                            w.active_workspace_id = ws.clone();
+                        }
                     }
                 }
                 let _ = self.open_tab_with_meta(
@@ -942,11 +943,11 @@ impl BrowserState {
                     &wid,
                     &rec.url,
                     Some(ws),
-                    true,
+                    idx == last_idx,
                     rec.is_pinned,
                 );
             } else {
-                // Lazy 0-MB session restore preserving title, workspace, and pinned flag
+                // Lazy 0-MB session restore only when user explicitly enabled auto-sleep
                 let title_override = (!rec.title.trim().is_empty()).then_some(rec.title.as_str());
                 let _ = self.open_hibernated_tab_with_meta(
                     &wid,
@@ -1644,7 +1645,7 @@ mod tests {
         let paths = resolve_suite_paths(suite.path(), appdata.path()).expect("paths");
         let st = BrowserState::new(paths, "default".to_string(), false).expect("state");
         assert_eq!(*st.memory_profile.read().expect("mp"), MemoryProfile::TurboLite);
-        assert_eq!(st.hibernation_timeout_secs.load(Ordering::Relaxed), 20);
+        assert_eq!(st.hibernation_timeout_secs.load(Ordering::Relaxed), 0);
         assert_eq!(st.max_tabs_per_window.load(Ordering::Relaxed), 10);
         assert_eq!(st.max_ram_budget_mb.load(Ordering::Relaxed), 0);
     }

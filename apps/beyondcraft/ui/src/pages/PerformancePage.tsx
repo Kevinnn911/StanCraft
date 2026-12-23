@@ -6,12 +6,11 @@ import { formatRam, type BeyondCraftApi } from "../lib/tauri";
 import type { BrowserWindowSnapshot, MemoryProfile } from "../types/browser";
 
 const TIMEOUT_OPTIONS = [
-  { secs: 20, label: "20s (Turbo)" },
+  { secs: 0, label: "Off (Instant Switch)" },
   { secs: 30, label: "30s" },
   { secs: 60, label: "1 min" },
   { secs: 120, label: "2 min" },
   { secs: 300, label: "5 min" },
-  { secs: 0, label: "Never" },
 ];
 
 const RAM_CEILING_OPTIONS = [
@@ -37,8 +36,8 @@ const MEMORY_PROFILES: {
   {
     id: "turbo_lite",
     title: "Turbo Lite (Default)",
-    subtitle: "100% Chrome Speed · Zero Bloat",
-    details: "Full V8 JIT (Maglev/TurboFan) + bytecode cache + full HW GPU, strips 20+ bloat subsystems + 0 MB background tabs.",
+    subtitle: "100% Chrome Speed · Instant Tabs",
+    details: "Full V8 JIT (Maglev/TurboFan) + bytecode cache + full HW GPU, strips 20+ bloat subsystems, auto-sleep OFF (0ms tab switch).",
   },
   {
     id: "ultra_lite",

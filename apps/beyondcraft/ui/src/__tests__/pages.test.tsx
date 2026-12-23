@@ -86,7 +86,7 @@ const snapshot: BrowserWindowSnapshot = {
     governor_active: true,
   },
   default_search_engine: "google",
-  hibernation_timeout_secs: 20,
+  hibernation_timeout_secs: 0,
   google_suggest_enabled: true,
   memory_profile: "turbo_lite",
   eco_mode: false,

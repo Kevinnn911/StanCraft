@@ -64,10 +64,10 @@ impl MemoryProfile {
 
     pub fn default_hibernation_timeout_secs(self) -> u64 {
         match self {
-            Self::TurboLite => 20,
+            Self::TurboLite => 0,
             Self::UltraLite | Self::EcoCpu => 30,
             Self::Balanced => 60,
-            Self::Performance => 300,
+            Self::Performance => 0,
         }
     }
 }

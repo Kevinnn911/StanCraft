@@ -158,11 +158,19 @@ export function NewTabPage({
                   ? `${snapshot.tabs.length} / ${snapshot.max_tabs_per_window}`
                   : snapshot.tabs.length}
               </span>
-              <span className="inline-flex items-center gap-0.5 text-2xs text-sc-warn">
-                <Moon className="h-2.5 w-2.5" /> {snapshot.memory.hibernated_tabs} sleep
-              </span>
+              {snapshot.memory.hibernated_tabs > 0 ? (
+                <span className="inline-flex items-center gap-0.5 text-2xs text-sc-warn">
+                  <Moon className="h-2.5 w-2.5" /> {snapshot.memory.hibernated_tabs} sleep
+                </span>
+              ) : (
+                <span className="text-2xs text-sc-ok">0ms instant</span>
+              )}
             </div>
-            <div className="mt-1.5 text-2xs text-sc-fg-muted">0 MB inactive tabs</div>
+            <div className="mt-1.5 text-2xs text-sc-fg-muted">
+              {snapshot.hibernation_timeout_secs === 0
+                ? "Auto-sleep OFF · instant switch"
+                : `Auto-sleep after ${snapshot.hibernation_timeout_secs}s`}
+            </div>
           </Card>
 
           <Card className="p-3.5 transition-colors hover:border-sc-border-strong">
