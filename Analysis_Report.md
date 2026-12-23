@@ -39,3 +39,14 @@ Log implementasi resmi proyek **StanCraft Suite Launcher** dan **BeyondCraft Bro
   - Memasang aset ikon di `ChromeTop.tsx`, `NewTabPage.tsx`, favicon `index.html` BeyondCraft, serta `AppCard.tsx` di StanCraft Launcher (`apps/stancraft/ui`).
   - Memperbarui `scripts/generate-icons.mjs` agar tidak menimpa ikon custom BeyondCraft, dan membangun ulang `dist\stancraft.exe` (7.36 MB) & `dist\beyondcraft.exe` (12.01 MB).
 - **Impact:** Identitas visual BeyondCraft tampil konsisten dan tajam pada Windows Explorer, Taskbar, Alt+Tab, ChromeTop, New Tab Page, dan katalog StanCraft Launcher.
+
+
+## [DONE] Custom StanCraft Launcher Logo Integration
+
+- **Status:** `[DONE]` — Terverifikasi (`tsc`, `eslint`, 4 Vitest `@stancraft/launcher-ui`, portable release rebuilt & PE `.rsrc` verified)
+- **Feature:** Integrasi logo resmi StanCraft (monogram pita "S" bergaya stipple engraving di dalam squircle obsidian transparan anti-aliased) pada Windows `.exe`, System Tray, Titlebar, dan favicon Launcher.
+- **Technical Implementation:**
+  - Menghasilkan ikon RGBA transparan (`apps/stancraft/src-tauri/icons/{32x32,128x128,128x128@2x,icon}.png` dan multi-res `icon.ico` 16–256px) yang otomatis dipakai oleh Windows Explorer, Taskbar, dan System Tray (`tray.rs`).
+  - Memasang logo pada `apps/stancraft/ui/src/components/Titlebar.tsx` dan `apps/stancraft/ui/index.html`, serta melindungi kedua ikon kustom di `scripts/generate-icons.mjs` dengan flag `--force-fallback`.
+  - Membangun ulang `dist\stancraft.exe` (7.43 MB, SHA-256 `d79f1dce...792f79`) dan memverifikasi ikon PE tertanam (`CornerAlpha=0`, `BodyRGB=(6,6,6)`, `CenterRGB=(167,161,153)`).
+- **Impact:** StanCraft dan BeyondCraft kini memiliki pasangan identitas visual engraving/squircle yang konsisten di seluruh sistem Windows dan UI internal.

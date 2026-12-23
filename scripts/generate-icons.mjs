@@ -141,8 +141,16 @@ function renderIcon(size, variant) {
   return encodePngRgba(size, size, pixels);
 }
 
-// BeyondCraft uses custom artwork in apps/beyondcraft/src-tauri/icons/; only regenerate StanCraft procedurally here.
-for (const app of [{ name: "stancraft", dir: "apps/stancraft/src-tauri/icons" }]) {
+// Both StanCraft and BeyondCraft use custom artwork in their src-tauri/icons/ directories.
+// Pass --force-fallback explicitly only if you want to overwrite them with procedural placeholders.
+if (!process.argv.includes("--force-fallback")) {
+  console.log("Custom icons present for StanCraft and BeyondCraft; pass --force-fallback to overwrite.");
+  process.exit(0);
+}
+for (const app of [
+  { name: "stancraft", dir: "apps/stancraft/src-tauri/icons" },
+  { name: "beyondcraft", dir: "apps/beyondcraft/src-tauri/icons" },
+]) {
   fs.mkdirSync(app.dir, { recursive: true });
   const png32 = renderIcon(32, app.name);
   const png128 = renderIcon(128, app.name);

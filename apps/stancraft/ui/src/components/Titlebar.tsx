@@ -2,6 +2,7 @@
 
 import { Minus, Search, Square, X } from "lucide-react";
 import { Kbd } from "@stancraft/ui";
+import stancraftIcon from "../assets/stancraft-icon.png";
 
 export interface TitlebarProps {
   onOpenCommand: () => void;
@@ -22,9 +23,11 @@ export function Titlebar({
       className="flex h-10 shrink-0 items-center justify-between border-b border-sc-border bg-sc-bg px-3"
     >
       <div data-tauri-drag-region className="flex items-center gap-2">
-        <div className="flex h-5 w-5 items-center justify-center rounded border border-sc-border-strong bg-sc-accent-bg font-mono text-2xs font-bold text-sc-accent-fg">
-          SC
-        </div>
+        <img
+          src={stancraftIcon}
+          alt="StanCraft"
+          className="h-5 w-5 shrink-0 rounded object-contain ring-1 ring-sc-border-strong"
+        />
         <span data-tauri-drag-region className="text-xs font-semibold tracking-tight text-sc-fg">
           StanCraft
         </span>
