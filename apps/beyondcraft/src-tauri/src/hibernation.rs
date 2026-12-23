@@ -172,6 +172,71 @@ fn sample_process_tree_memory() -> (u64, u64, usize) {
     (host_memory_bytes, webview_memory_bytes, webview_process_count)
 }
 
+/// Trims unused physical working-set pages from BeyondCraft and its child WebView2 processes
+/// via Win32 `K32EmptyWorkingSet` and invalidates the memory sample cache.
+#[cfg(windows)]
+pub fn purge_process_tree_working_set() -> usize {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::ProcessStatus::K32EmptyWorkingSet;
+    use windows::Win32::System::Threading::{
+        OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA,
+    };
+
+    let self_pid_u32 = std::process::id();
+    let self_pid = Pid::from_u32(self_pid_u32);
+    let mut sys = System::new();
+    sys.refresh_processes_specifics(
+        ProcessesToUpdate::All,
+        true,
+        ProcessRefreshKind::nothing(),
+    );
+
+    let mut tree_pids = std::collections::HashSet::new();
+    tree_pids.insert(self_pid);
+    for _ in 0..4 {
+        let mut added = false;
+        for (pid, proc_info) in sys.processes() {
+            if let Some(parent) = proc_info.parent() {
+                if tree_pids.contains(&parent) && tree_pids.insert(*pid) {
+                    added = true;
+                }
+            }
+        }
+        if !added {
+            break;
+        }
+    }
+
+    let mut trimmed = 0usize;
+    for pid in tree_pids {
+        unsafe {
+            if let Ok(handle) = OpenProcess(
+                PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_QUOTA,
+                false,
+                pid.as_u32(),
+            ) {
+                if K32EmptyWorkingSet(handle).as_bool() {
+                    trimmed += 1;
+                }
+                let _ = CloseHandle(handle);
+            }
+        }
+    }
+
+    if let Some(cache) = MEMORY_CACHE.get() {
+        if let Ok(mut guard) = cache.lock() {
+            *guard = None;
+        }
+    }
+
+    trimmed
+}
+
+#[cfg(not(windows))]
+pub fn purge_process_tree_working_set() -> usize {
+    0
+}
+
 pub fn collect_browser_memory_snapshot(
     active_tabs: usize,
     hibernated_tabs: usize,
@@ -256,5 +321,14 @@ mod tests {
         let snap = collect_browser_memory_snapshot(1, 0, 1);
         assert!(snap.host_memory_bytes > 0);
         assert!(snap.total_memory_bytes >= snap.host_memory_bytes);
+    }
+
+    #[test]
+    fn purge_process_tree_working_set_trims_current_process_safely() {
+        let trimmed = purge_process_tree_working_set();
+        #[cfg(windows)]
+        assert!(trimmed >= 1);
+        #[cfg(not(windows))]
+        assert_eq!(trimmed, 0);
     }
 }

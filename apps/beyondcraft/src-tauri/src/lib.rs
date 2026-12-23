@@ -195,6 +195,7 @@ pub fn run() {
             commands::tab_find_in_page,
             commands::hibernate_tab,
             commands::hibernate_all_idle_tabs,
+            commands::purge_browser_ram,
             commands::set_layout_mode,
             commands::toggle_bookmarks_bar,
             commands::set_sidebar_drawer,

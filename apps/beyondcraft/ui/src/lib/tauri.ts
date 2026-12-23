@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   Bookmark,
+  BrowserMemorySnapshot,
   BrowserWindowSnapshot,
   DetectedBrowserProfile,
   DownloadRecord,
@@ -49,6 +50,7 @@ export interface BeyondCraftApi {
   tabFindInPage: (windowId: string | undefined, query: string, backwards?: boolean) => Promise<void>;
   hibernateTab: (tabId: string) => Promise<boolean>;
   hibernateAllIdleTabs: () => Promise<number>;
+  purgeBrowserRam: (windowId?: string) => Promise<BrowserMemorySnapshot>;
   setLayoutMode: (windowId: string | undefined, mode: LayoutMode) => Promise<void>;
   toggleBookmarksBar: (windowId?: string) => Promise<void>;
   setSidebarDrawer: (windowId: string | undefined, drawer: SidebarDrawer) => Promise<void>;
@@ -106,6 +108,7 @@ export interface BeyondCraftApi {
     defaultSearchEngine?: string;
     hibernationTimeoutSecs?: number;
     googleSuggestEnabled?: boolean;
+    ecoMode?: boolean;
     suiteConfig?: SuiteConfig;
   }) => Promise<void>;
   windowMinimize: (windowId: string) => Promise<void>;
@@ -155,6 +158,7 @@ export const browserApi: BeyondCraftApi = {
     }),
   hibernateTab: (tabId) => invoke("hibernate_tab", { tabId }),
   hibernateAllIdleTabs: () => invoke("hibernate_all_idle_tabs"),
+  purgeBrowserRam: (windowId) => invoke("purge_browser_ram", { windowId: windowId ?? null }),
   setLayoutMode: (windowId, mode) =>
     invoke("set_layout_mode", { windowId: windowId ?? null, mode }),
   toggleBookmarksBar: (windowId) => invoke("toggle_bookmarks_bar", { windowId: windowId ?? null }),
@@ -224,14 +228,18 @@ export const browserApi: BeyondCraftApi = {
     defaultSearchEngine,
     hibernationTimeoutSecs,
     googleSuggestEnabled,
+    ecoMode,
     suiteConfig,
   }) =>
     invoke("update_browser_settings", {
-      windowId: windowId ?? null,
-      defaultSearchEngine: defaultSearchEngine ?? null,
-      hibernationTimeoutSecs: hibernationTimeoutSecs ?? null,
-      googleSuggestEnabled: googleSuggestEnabled ?? null,
-      suiteConfig: suiteConfig ?? null,
+      input: {
+        window_id: windowId ?? null,
+        default_search_engine: defaultSearchEngine ?? null,
+        hibernation_timeout_secs: hibernationTimeoutSecs ?? null,
+        google_suggest_enabled: googleSuggestEnabled ?? null,
+        eco_mode: ecoMode ?? null,
+        suite_config: suiteConfig ?? null,
+      },
     }),
   windowMinimize: (windowId) => invoke("browser_window_minimize", { windowId }),
   windowToggleMaximize: (windowId) => invoke("browser_window_toggle_maximize", { windowId }),

@@ -6,6 +6,7 @@ use crate::extensions::{
     list_installed_extensions, parse_userscript_header, safe_remove_extension_dir,
     ExtensionManifestSummary,
 };
+use crate::hibernation::{purge_process_tree_working_set, BrowserMemorySnapshot};
 use crate::importer::{
     detect_local_browsers, import_bookmarks_from_file, DetectedBrowserProfile, ImportSummary,
 };
@@ -138,6 +139,7 @@ pub fn navigate_omnibox(
     });
 
     if let Some(tid) = active_tid {
+        let _ = state.ensure_tab_webview(&app, &wid, &tid);
         if let Some(wv) = app.get_webview(&tid) {
             if BrowserState::is_internal_url(&target_url) {
                 let raw_page = target_url
@@ -391,7 +393,28 @@ pub fn hibernate_all_idle_tabs(
     app: AppHandle,
     state: State<'_, Arc<BrowserState>>,
 ) -> Result<usize, String> {
-    Ok(state.run_auto_hibernation(&app, true))
+    let count = state.run_auto_hibernation(&app, true);
+    let _ = purge_process_tree_working_set();
+    let wids: Vec<String> = state.windows.lock().expect("wins").keys().cloned().collect();
+    for wid in wids {
+        state.emit_window_state(&app, &wid);
+    }
+    Ok(count)
+}
+
+#[tauri::command]
+pub fn purge_browser_ram(
+    app: AppHandle,
+    state: State<'_, Arc<BrowserState>>,
+    window_id: Option<String>,
+) -> Result<BrowserMemorySnapshot, String> {
+    let _ = purge_process_tree_working_set();
+    let wid = resolve_window_id(&state, window_id)?;
+    state.emit_window_state(&app, &wid);
+    state
+        .build_window_snapshot(&wid)
+        .map(|s| s.memory)
+        .ok_or_else(|| format!("Window snapshot unavailable for {wid}"))
 }
 
 #[tauri::command]
@@ -513,6 +536,16 @@ pub fn toggle_split_view(
             if let Some(w) = wins.get_mut(&wid) {
                 w.split_tab_id = Some(new_tid);
             }
+        }
+    } else {
+        let split_target = state
+            .windows
+            .lock()
+            .expect("wins")
+            .get(&wid)
+            .and_then(|w| w.split_tab_id.clone());
+        if let Some(stid) = split_target {
+            let _ = state.ensure_tab_webview(&app, &wid, &stid);
         }
     }
 
@@ -1040,36 +1073,48 @@ pub fn import_bookmarks(
     Ok(summary)
 }
 
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct UpdateBrowserSettingsInput {
+    pub window_id: Option<String>,
+    pub default_search_engine: Option<String>,
+    pub hibernation_timeout_secs: Option<u64>,
+    pub google_suggest_enabled: Option<bool>,
+    pub eco_mode: Option<bool>,
+    pub suite_config: Option<SuiteConfig>,
+}
+
 #[tauri::command]
 pub fn update_browser_settings(
     app: AppHandle,
     state: State<'_, Arc<BrowserState>>,
-    window_id: Option<String>,
-    default_search_engine: Option<String>,
-    hibernation_timeout_secs: Option<u64>,
-    google_suggest_enabled: Option<bool>,
-    suite_config: Option<SuiteConfig>,
+    input: UpdateBrowserSettingsInput,
 ) -> Result<(), String> {
-    if let Some(eng) = default_search_engine {
+    if let Some(eng) = input.default_search_engine {
         *state.default_search_engine.write().expect("engine") = eng.clone();
         let _ = state.db.set_setting("default_search_engine", &eng);
     }
-    if let Some(timeout) = hibernation_timeout_secs {
+    if let Some(timeout) = input.hibernation_timeout_secs {
         state.hibernation_timeout_secs.store(timeout, Ordering::Relaxed);
         let _ = state
             .db
             .set_setting("hibernation_timeout_secs", &timeout.to_string());
     }
-    if let Some(sug) = google_suggest_enabled {
+    if let Some(sug) = input.google_suggest_enabled {
         *state.google_suggest_enabled.write().expect("suggest") = sug;
         let _ = state
             .db
             .set_setting("google_suggest_enabled", if sug { "true" } else { "false" });
     }
-    if let Some(cfg) = suite_config {
+    if let Some(eco) = input.eco_mode {
+        *state.eco_mode.write().expect("eco_mode") = eco;
+        let _ = state
+            .db
+            .set_setting("eco_mode", if eco { "true" } else { "false" });
+    }
+    if let Some(cfg) = input.suite_config {
         save_config(&state.paths.config_path, &cfg).map_err(|e| e.to_string())?;
     }
-    if let Ok(wid) = resolve_window_id(&state, window_id) {
+    if let Ok(wid) = resolve_window_id(&state, input.window_id) {
         state.emit_window_state(&app, &wid);
     }
     Ok(())

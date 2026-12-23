@@ -83,8 +83,9 @@ const snapshot: BrowserWindowSnapshot = {
     estimated_saved_bytes: 95 * 1024 * 1024,
   },
   default_search_engine: "google",
-  hibernation_timeout_secs: 600,
+  hibernation_timeout_secs: 60,
   google_suggest_enabled: true,
+  eco_mode: false,
 };
 
 function makeApi(): BeyondCraftApi {
@@ -107,6 +108,7 @@ function makeApi(): BeyondCraftApi {
     tabFindInPage: vi.fn().mockResolvedValue(undefined),
     hibernateTab: vi.fn().mockResolvedValue(true),
     hibernateAllIdleTabs: vi.fn().mockResolvedValue(1),
+    purgeBrowserRam: vi.fn().mockResolvedValue(snapshot.memory),
     setLayoutMode: vi.fn().mockResolvedValue(undefined),
     toggleBookmarksBar: vi.fn().mockResolvedValue(undefined),
     setSidebarDrawer: vi.fn().mockResolvedValue(undefined),

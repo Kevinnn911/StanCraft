@@ -50,3 +50,17 @@ Log implementasi resmi proyek **StanCraft Suite Launcher** dan **BeyondCraft Bro
   - Memasang logo pada `apps/stancraft/ui/src/components/Titlebar.tsx` dan `apps/stancraft/ui/index.html`, serta melindungi kedua ikon kustom di `scripts/generate-icons.mjs` dengan flag `--force-fallback`.
   - Membangun ulang `dist\stancraft.exe` (7.43 MB, SHA-256 `d79f1dce...792f79`) dan memverifikasi ikon PE tertanam (`CornerAlpha=0`, `BodyRGB=(6,6,6)`, `CenterRGB=(167,161,153)`).
 - **Impact:** StanCraft dan BeyondCraft kini memiliki pasangan identitas visual engraving/squircle yang konsisten di seluruh sistem Windows dan UI internal.
+
+
+## [DONE] Deep-Discard 0 MB Tab Hibernation, Low-End Chromium Profile, Eco Mode & RAM Purge
+
+- **Status:** `[DONE]` — Terverifikasi penuh (25/25 Rust tests, 8/8 Vitest, 0 `clippy`/`tsc`/`eslint` warnings, live Windows 11 benchmark)
+- **Feature:**
+  - **True 0 MB Deep-Discard Hibernation & Lazy Session Restore:** Tab hibernated dan tab non-aktif hasil restore sesi kini membongkar child WebView2-nya sepenuhnya (0.0 MB RAM) sambil mempertahankan metadata di tab bar dan otomatis dibuat ulang mulus saat diklik atau masuk Split View; default timeout dipercepat ke **60 detik**.
+  - **Chromium Low-End Device Profile:** Mengaktifkan `--enable-low-end-device-mode --force-gpu-mem-available-mb=32 --num-raster-threads=1 --process-per-site --renderer-process-limit=2 --js-flags=--optimize-for-size --disable-site-isolation-trials --enable-aggressive-domstorage-flushing --disable-accelerated-2d-canvas` serta menonaktifkan `BackForwardCache`.
+  - **Ultra-Lean Eco Mode & `Purge RAM Now`:** Toggle Eco Mode (`--disable-gpu --disable-gpu-compositing`) di `beyondcraft://performance`, tombol instan **Purge RAM** (`K32EmptyWorkingSet` khusus pohon proses BeyondCraft), serta auto-purge saat jendela diminimize atau tab di-hibernate.
+- **Technical Implementation:** `hibernation.rs`, `webview_com.rs`, `state.rs`, `commands.rs`, `lib.rs`, `types/browser.ts`, `lib/tauri.ts`, `ChromeOverlay.tsx`, `PerformancePage.tsx`.
+- **Impact (Verified Live Windows 11 PrivateWorkingSet Benchmark):**
+  - Idle / NewTab: **97.5 MB** (7 proses; Rust Host **6.6 MB**)
+  - 5 Tab Terbuka (4 sleeping 0 MB + Google aktif, Default GPU): **151.9 MB**
+  - 5 Tab Terbuka (4 sleeping 0 MB + Google aktif, Eco Mode): **112.3 MB** (7 proses; GPU hanya **12.3 MB**)

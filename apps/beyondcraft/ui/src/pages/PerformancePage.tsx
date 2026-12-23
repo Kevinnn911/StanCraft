@@ -1,7 +1,7 @@
 // File: apps/beyondcraft/ui/src/pages/PerformancePage.tsx
 
 import { Cpu, Moon, X } from "lucide-react";
-import { Badge, Button, Card } from "@stancraft/ui";
+import { Badge, Button, Card, Toggle } from "@stancraft/ui";
 import { formatRam, type BeyondCraftApi } from "../lib/tauri";
 import type { BrowserWindowSnapshot } from "../types/browser";
 
@@ -31,10 +31,20 @@ export function PerformancePage({
               Real-time Rust process tree telemetry with native Chromium TrySuspend memory reclamation.
             </p>
           </div>
-          <Button variant="primary" size="md" onClick={() => void api.hibernateAllIdleTabs()}>
-            <Moon className="h-3.5 w-3.5" />
-            <span>Hibernate All Idle Tabs</span>
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="secondary"
+              size="md"
+              onClick={() => void api.purgeBrowserRam(snapshot.window_id)}
+            >
+              <Cpu className="h-3.5 w-3.5" />
+              <span>Purge RAM Now</span>
+            </Button>
+            <Button variant="primary" size="md" onClick={() => void api.hibernateAllIdleTabs()}>
+              <Moon className="h-3.5 w-3.5" />
+              <span>Hibernate All Idle Tabs</span>
+            </Button>
+          </div>
         </div>
 
         <div className="grid grid-cols-2 gap-3 font-mono sm:grid-cols-4">
@@ -95,6 +105,25 @@ export function PerformancePage({
                 </button>
               ))}
             </div>
+          </div>
+
+          <div className="mt-4 flex items-center justify-between border-t border-sc-border pt-3">
+            <div>
+              <div className="text-xs font-semibold">Ultra-Lean Eco Mode (Disable GPU Process Bloat)</div>
+              <div className="text-2xs text-sc-fg-muted">
+                Switches Chromium to CPU compositing (--disable-gpu) to cut an extra 60-100 MB RAM. Restart BeyondCraft to apply.
+              </div>
+            </div>
+            <Toggle
+              checked={snapshot.eco_mode}
+              onChange={(val) =>
+                void api.updateBrowserSettings({
+                  windowId: snapshot.window_id,
+                  ecoMode: val,
+                })
+              }
+              label="Ultra-Lean Eco Mode"
+            />
           </div>
         </Card>
 

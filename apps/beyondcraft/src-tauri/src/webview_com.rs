@@ -15,7 +15,9 @@ pub const CLEAN_CHROMIUM_USER_AGENT: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36";
 
 pub const CANONICAL_ADDITIONAL_ARGS: &str =
-    "--process-per-site --renderer-process-limit=4 --disable-gpu-shader-disk-cache --gpu-program-cache-size-kb=1024 --disable-background-networking --disable-component-update --disable-domain-reliability --disable-sync --no-pings --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,msEdgeSidebarV2,OptimizationHints,Translate,MediaRouter,CalculateNativeWinOcclusion,Prerender2";
+    "--enable-low-end-device-mode --force-gpu-mem-available-mb=32 --num-raster-threads=1 --process-per-site --renderer-process-limit=2 --js-flags=--optimize-for-size --disable-site-isolation-trials --enable-aggressive-domstorage-flushing --disable-accelerated-2d-canvas --disable-gpu-shader-disk-cache --gpu-program-cache-size-kb=1024 --disable-background-networking --disable-component-update --disable-domain-reliability --disable-sync --no-pings --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,msEdgeSidebarV2,OptimizationHints,Translate,MediaRouter,CalculateNativeWinOcclusion,Prerender2,BackForwardCache";
+
+pub const ECO_MODE_GPU_ARGS: &str = "--disable-gpu --disable-gpu-compositing";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WebViewEnvSpec {
@@ -27,10 +29,23 @@ pub struct WebViewEnvSpec {
 }
 
 pub fn build_canonical_env_spec(profile_dir: &Path, incognito: bool) -> WebViewEnvSpec {
+    build_canonical_env_spec_with_eco(profile_dir, incognito, false)
+}
+
+pub fn build_canonical_env_spec_with_eco(
+    profile_dir: &Path,
+    incognito: bool,
+    eco_mode: bool,
+) -> WebViewEnvSpec {
+    let additional_browser_args = if eco_mode {
+        format!("{CANONICAL_ADDITIONAL_ARGS} {ECO_MODE_GPU_ARGS}")
+    } else {
+        CANONICAL_ADDITIONAL_ARGS.to_string()
+    };
     WebViewEnvSpec {
         data_directory: profile_dir.join("webview2"),
         browser_extensions_enabled: true,
-        additional_browser_args: CANONICAL_ADDITIONAL_ARGS.to_string(),
+        additional_browser_args,
         user_agent: CLEAN_CHROMIUM_USER_AGENT.to_string(),
         incognito,
     }
@@ -1258,9 +1273,15 @@ mod tests {
         assert_eq!(top_spec.data_directory, profile_dir.join("webview2"));
         assert!(top_spec.user_agent.contains("Chrome/"));
         assert!(!top_spec.user_agent.contains("Edg/"));
+        assert!(top_spec.additional_browser_args.contains("--enable-low-end-device-mode"));
         assert!(top_spec.additional_browser_args.contains("--process-per-site"));
-        assert!(top_spec.additional_browser_args.contains("--renderer-process-limit=4"));
+        assert!(top_spec.additional_browser_args.contains("--renderer-process-limit=2"));
+        assert!(top_spec.additional_browser_args.contains("--js-flags=--optimize-for-size"));
+        assert!(top_spec.additional_browser_args.contains("BackForwardCache"));
         assert!(!top_spec.additional_browser_args.contains("--enable-gpu-rasterization"));
+
+        let eco_spec = build_canonical_env_spec_with_eco(&profile_dir, false, true);
+        assert!(eco_spec.additional_browser_args.contains("--disable-gpu"));
     }
 
     #[test]

@@ -2,15 +2,16 @@
 
 use crate::adblock::{ShieldEngine, ShieldStats};
 use crate::hibernation::{
-    collect_browser_memory_snapshot, select_hibernation_candidates, BrowserMemorySnapshot,
-    HibernationCandidateInput,
+    collect_browser_memory_snapshot, purge_process_tree_working_set, select_hibernation_candidates,
+    BrowserMemorySnapshot, HibernationCandidateInput,
 };
 use crate::layout::{compute_window_layout, LayoutMode, SidebarDrawer, WindowLayoutConfig};
 use crate::storage::{BrowserDb, SavedTabRecord, WorkspaceRecord};
 use crate::webview_com::{
-    attach_tab_com_hooks, build_canonical_env_spec, configure_webview_builder,
+    attach_tab_com_hooks, build_canonical_env_spec_with_eco, configure_webview_builder,
     raise_overlay_webview, resume_tab_webview, set_memory_usage_target_level,
-    set_webview_visible, suspend_tab_webview, WebViewEnvSpec,
+    set_muted_for_webview, set_webview_visible, set_zoom_for_webview, suspend_tab_webview,
+    WebViewEnvSpec,
 };
 use serde::{Deserialize, Serialize};
 use stancraft_core::config::{load_config, SuiteConfig};
@@ -89,6 +90,7 @@ pub struct BrowserWindowSnapshot {
     pub default_search_engine: String,
     pub hibernation_timeout_secs: u64,
     pub google_suggest_enabled: bool,
+    pub eco_mode: bool,
 }
 
 pub struct WindowRuntime {
@@ -123,6 +125,7 @@ pub struct BrowserState {
     pub default_search_engine: RwLock<String>,
     pub hibernation_timeout_secs: AtomicU64,
     pub google_suggest_enabled: RwLock<bool>,
+    pub eco_mode: RwLock<bool>,
     pub windows: Mutex<HashMap<String, WindowRuntime>>,
     pub tabs: Mutex<HashMap<String, TabRuntime>>,
     pub closed_tabs: Mutex<Vec<ClosedTabEntry>>,
@@ -188,7 +191,7 @@ impl BrowserState {
             .ok()
             .flatten()
             .and_then(|v| v.parse::<u64>().ok())
-            .unwrap_or(120);
+            .unwrap_or(60);
 
         let google_suggest_enabled = db
             .get_setting("google_suggest_enabled")
@@ -197,8 +200,15 @@ impl BrowserState {
             .map(|v| v != "false")
             .unwrap_or(true);
 
+        let eco_mode = db
+            .get_setting("eco_mode")
+            .ok()
+            .flatten()
+            .map(|v| v == "true")
+            .unwrap_or(false);
+
         let shield = ShieldEngine::new_with_baseline(&paths.adblock_dir, &custom_rules);
-        let env_spec = build_canonical_env_spec(&profile_dir, is_incognito);
+        let env_spec = build_canonical_env_spec_with_eco(&profile_dir, is_incognito, eco_mode);
         let bridge_token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
 
         Ok(Arc::new(Self {
@@ -217,6 +227,7 @@ impl BrowserState {
             default_search_engine: RwLock::new(default_search_engine),
             hibernation_timeout_secs: AtomicU64::new(hibernation_timeout_secs),
             google_suggest_enabled: RwLock::new(google_suggest_enabled),
+            eco_mode: RwLock::new(eco_mode),
             windows: Mutex::new(HashMap::new()),
             tabs: Mutex::new(HashMap::new()),
             closed_tabs: Mutex::new(Vec::new()),
@@ -284,6 +295,7 @@ impl BrowserState {
             default_search_engine: self.default_search_engine.read().expect("engine").clone(),
             hibernation_timeout_secs: self.hibernation_timeout_secs.load(Ordering::Relaxed),
             google_suggest_enabled: *self.google_suggest_enabled.read().expect("suggest"),
+            eco_mode: *self.eco_mode.read().expect("eco_mode"),
         })
     }
 
@@ -518,6 +530,11 @@ impl BrowserState {
         let wid_ref = wid.clone();
         window.on_window_event(move |event| match event {
             WindowEvent::Resized(size) => {
+                if size.width == 0 && size.height == 0 {
+                    // Window minimized on Windows: trim unused RAM from our process tree immediately
+                    let _ = purge_process_tree_working_set();
+                    return;
+                }
                 let scale = app_ref
                     .get_window(&wid_ref)
                     .and_then(|w| w.scale_factor().ok())
@@ -556,11 +573,11 @@ impl BrowserState {
         };
         let last_idx = urls.len().saturating_sub(1);
         for (idx, url) in urls.into_iter().enumerate() {
-            let is_active = idx == last_idx;
-            if let Ok(tid) = self.open_tab(app, &wid, &url, None, is_active) {
-                if !is_active {
-                    let _ = self.hibernate_tab(app, &tid);
-                }
+            if idx == last_idx {
+                let _ = self.open_tab(app, &wid, &url, None, true);
+            } else {
+                // Lazy 0-MB session restore: register sleeping tab metadata without spawning WebView2
+                let _ = self.open_hibernated_tab(&wid, &url, None);
             }
         }
 
@@ -658,7 +675,127 @@ impl BrowserState {
         Ok(tid)
     }
 
-    pub fn activate_tab(&self, app: &AppHandle, window_id: &str, tab_id: &str) {
+    /// Registers a sleeping tab with 0 MB of WebView2 memory until the user activates it.
+    pub fn open_hibernated_tab(
+        &self,
+        window_id: &str,
+        url: &str,
+        workspace_id: Option<String>,
+    ) -> String {
+        let tid = format!("tab-{}", &Uuid::new_v4().simple().to_string()[..10]);
+        let ws = workspace_id.unwrap_or_else(|| {
+            self.windows
+                .lock()
+                .expect("windows")
+                .get(window_id)
+                .map(|w| w.active_workspace_id.clone())
+                .unwrap_or_else(|| "main".to_string())
+        });
+        let initial_title = if url == "beyondcraft://newtab" {
+            "New Tab".to_string()
+        } else if let Some(p) = url.strip_prefix("beyondcraft://") {
+            format!("BeyondCraft · {p}")
+        } else {
+            url.to_string()
+        };
+
+        {
+            let mut tabs = self.tabs.lock().expect("tabs");
+            tabs.insert(
+                tid.clone(),
+                TabRuntime {
+                    snapshot: TabSnapshot {
+                        id: tid.clone(),
+                        window_id: window_id.to_string(),
+                        workspace_id: ws,
+                        title: initial_title,
+                        url: url.to_string(),
+                        favicon_url: None,
+                        is_loading: false,
+                        can_go_back: false,
+                        can_go_forward: false,
+                        is_pinned: false,
+                        is_muted: false,
+                        is_audible: false,
+                        is_hibernated: true,
+                        zoom_factor: 1.0,
+                        blocked_count: 0,
+                    },
+                    last_active_at: Instant::now(),
+                },
+            );
+        }
+        {
+            let mut windows = self.windows.lock().expect("windows");
+            if let Some(win) = windows.get_mut(window_id) {
+                win.tab_order.push(tid.clone());
+            }
+        }
+        tid
+    }
+
+    /// Ensures a live WebView2 exists for `tab_id` (recreating it seamlessly if deep-discarded).
+    pub fn ensure_tab_webview(
+        self: &Arc<Self>,
+        app: &AppHandle,
+        window_id: &str,
+        tab_id: &str,
+    ) -> bool {
+        if let Some(wv) = app.get_webview(tab_id) {
+            resume_tab_webview(&wv, false);
+            return true;
+        }
+        let Some(window) = app.get_window(window_id) else {
+            return false;
+        };
+        let meta = self.tabs.lock().expect("tabs").get(tab_id).map(|t| {
+            (
+                t.snapshot.url.clone(),
+                t.snapshot.zoom_factor,
+                t.snapshot.is_muted,
+            )
+        });
+        let Some((url, zoom, muted)) = meta else {
+            return false;
+        };
+
+        let wv_url = Self::webview_url_for_tab(&url, window_id);
+        let builder = configure_webview_builder(
+            tauri::webview::WebviewBuilder::new(tab_id, wv_url),
+            &self.env_spec,
+        );
+        let Ok(tab_wv) = window.add_child(
+            builder,
+            LogicalPosition::new(0.0, 106.0),
+            LogicalSize::new(1000.0, 680.0),
+        ) else {
+            return false;
+        };
+
+        attach_tab_com_hooks(
+            &tab_wv,
+            Arc::clone(self),
+            app.clone(),
+            window_id.to_string(),
+            tab_id.to_string(),
+        );
+        if (zoom - 1.0).abs() > f64::EPSILON {
+            set_zoom_for_webview(&tab_wv, zoom);
+        }
+        if muted {
+            set_muted_for_webview(&tab_wv, true);
+        }
+        if let Ok(mut tabs) = self.tabs.lock() {
+            if let Some(tab) = tabs.get_mut(tab_id) {
+                tab.snapshot.is_hibernated = false;
+                tab.snapshot.is_loading = !Self::is_internal_url(&url);
+                tab.last_active_at = Instant::now();
+            }
+        }
+        true
+    }
+
+    pub fn activate_tab(self: &Arc<Self>, app: &AppHandle, window_id: &str, tab_id: &str) {
         let mut was_hibernated = false;
         if let Ok(mut tabs) = self.tabs.lock() {
             if let Some(tab) = tabs.get_mut(tab_id) {
@@ -668,10 +805,8 @@ impl BrowserState {
             }
         }
 
-        if was_hibernated {
-            if let Some(wv) = app.get_webview(tab_id) {
-                resume_tab_webview(&wv, false);
-            }
+        if was_hibernated || app.get_webview(tab_id).is_none() {
+            let _ = self.ensure_tab_webview(app, window_id, tab_id);
         }
 
         if let Ok(mut wins) = self.windows.lock() {
@@ -732,6 +867,8 @@ impl BrowserState {
         }
     }
 
+    /// Deep-discard hibernation: destroys the inactive tab's WebView2 completely (0 MB RAM)
+    /// while preserving all tab metadata in the strip; clicking the tab seamlessly recreates it.
     pub fn hibernate_tab(&self, app: &AppHandle, tab_id: &str) -> bool {
         let (window_id, is_active) = {
             let tabs = self.tabs.lock().expect("tabs");
@@ -758,12 +895,15 @@ impl BrowserState {
 
         if let Some(wv) = app.get_webview(tab_id) {
             suspend_tab_webview(&wv);
+            let _ = wv.close();
         }
         if let Ok(mut tabs) = self.tabs.lock() {
             if let Some(tab) = tabs.get_mut(tab_id) {
                 tab.snapshot.is_hibernated = true;
+                tab.snapshot.is_loading = false;
             }
         }
+        let _ = purge_process_tree_working_set();
         self.emit_window_state(app, &window_id);
         true
     }

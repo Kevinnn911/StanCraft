@@ -86,8 +86,9 @@ function makeSnapshot(overrides: Partial<BrowserWindowSnapshot> = {}): BrowserWi
       estimated_saved_bytes: 95 * 1024 * 1024,
     },
     default_search_engine: "google",
-    hibernation_timeout_secs: 600,
+    hibernation_timeout_secs: 60,
     google_suggest_enabled: true,
+    eco_mode: false,
     ...overrides,
   };
 }
@@ -114,6 +115,7 @@ function makeMockApi(): BeyondCraftApi {
     tabFindInPage: vi.fn().mockResolvedValue(undefined),
     hibernateTab: vi.fn().mockResolvedValue(true),
     hibernateAllIdleTabs: vi.fn().mockResolvedValue(1),
+    purgeBrowserRam: vi.fn().mockResolvedValue(makeSnapshot().memory),
     setLayoutMode: vi.fn().mockResolvedValue(undefined),
     toggleBookmarksBar: vi.fn().mockResolvedValue(undefined),
     setSidebarDrawer: vi.fn().mockResolvedValue(undefined),

@@ -407,15 +407,25 @@ export function ChromeOverlay({ snapshot, api }: ChromeOverlayProps): JSX.Elemen
             </div>
           </div>
 
-          <Button
-            variant="primary"
-            size="sm"
-            className="w-full"
-            onClick={() => void api.hibernateAllIdleTabs()}
-          >
-            <Moon className="h-3.5 w-3.5" />
-            <span>Hibernate All Idle Tabs</span>
-          </Button>
+          <div className="flex gap-2">
+            <Button
+              variant="primary"
+              size="sm"
+              className="flex-1"
+              onClick={() => void api.hibernateAllIdleTabs()}
+            >
+              <Moon className="h-3.5 w-3.5" />
+              <span>Sleep Idle Tabs</span>
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => void api.purgeBrowserRam(snapshot.window_id)}
+            >
+              <Cpu className="h-3.5 w-3.5" />
+              <span>Purge RAM</span>
+            </Button>
+          </div>
 
           <Button
             variant="secondary"

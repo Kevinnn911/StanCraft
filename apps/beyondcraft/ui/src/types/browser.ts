@@ -86,6 +86,7 @@ export interface BrowserWindowSnapshot {
   default_search_engine: string;
   hibernation_timeout_secs: number;
   google_suggest_enabled: boolean;
+  eco_mode: boolean;
 }
 
 export interface OmniboxSuggestion {
