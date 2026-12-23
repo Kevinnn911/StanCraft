@@ -38,6 +38,9 @@ fn extract_host(raw_url: &str) -> Option<String> {
 }
 
 fn is_domain_allowlisted(url: &str, allowlist: &HashSet<String>) -> bool {
+    if allowlist.is_empty() {
+        return false;
+    }
     let Some(host) = extract_host(url) else {
         return false;
     };

@@ -6,19 +6,19 @@ use crate::hibernation::{
     set_process_tree_efficiency_mode, BrowserMemorySnapshot, HibernationCandidateInput,
 };
 use crate::layout::{compute_window_layout, LayoutMode, SidebarDrawer, WindowLayoutConfig};
-use crate::storage::{BrowserDb, SavedTabRecord, WorkspaceRecord};
+use crate::storage::{BrowserDb, SavedTabRecord, UserscriptRecord, WorkspaceRecord};
 use crate::webview_com::{
-    apply_lean_webview_settings, attach_tab_com_hooks, build_canonical_env_spec_with_eco,
+    apply_lean_webview_settings, attach_tab_com_hooks, build_canonical_env_spec_for_profile,
     configure_webview_builder, raise_overlay_webview, resume_tab_webview,
     set_memory_usage_target_level, set_muted_for_webview, set_webview_visible,
-    set_zoom_for_webview, WebViewEnvSpec,
+    set_zoom_for_webview, MemoryProfile, WebViewEnvSpec,
 };
 use serde::{Deserialize, Serialize};
 use stancraft_core::config::{load_config, SuiteConfig};
 use stancraft_core::paths::SuitePaths;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Instant;
 use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewUrl, WindowEvent};
@@ -90,6 +90,7 @@ pub struct BrowserWindowSnapshot {
     pub default_search_engine: String,
     pub hibernation_timeout_secs: u64,
     pub google_suggest_enabled: bool,
+    pub memory_profile: MemoryProfile,
     pub eco_mode: bool,
 }
 
@@ -119,18 +120,21 @@ pub struct BrowserState {
     pub env_spec: WebViewEnvSpec,
     pub db: Arc<BrowserDb>,
     pub shield: RwLock<ShieldEngine>,
-    pub shield_enabled: RwLock<bool>,
+    pub shield_enabled: AtomicBool,
     pub shield_allowlist: RwLock<HashSet<String>>,
     pub total_blocked: AtomicU64,
     pub default_search_engine: RwLock<String>,
     pub hibernation_timeout_secs: AtomicU64,
     pub google_suggest_enabled: RwLock<bool>,
-    pub eco_mode: RwLock<bool>,
+    pub memory_profile: RwLock<MemoryProfile>,
     pub suite_config: RwLock<SuiteConfig>,
+    pub workspaces_cache: RwLock<Vec<WorkspaceRecord>>,
+    pub enabled_userscripts: RwLock<Vec<UserscriptRecord>>,
     pub windows: Mutex<HashMap<String, WindowRuntime>>,
     pub tabs: Mutex<HashMap<String, TabRuntime>>,
     pub closed_tabs: Mutex<Vec<ClosedTabEntry>>,
-    pub last_ram_trim_at: Mutex<Option<Instant>>,
+    pub emit_pending: Mutex<HashSet<String>>,
+    pub trim_generation: AtomicU64,
 }
 
 impl Drop for BrowserState {
@@ -188,12 +192,31 @@ impl BrowserState {
             .flatten()
             .unwrap_or_else(|| "google".to_string());
 
+        let memory_profile = db
+            .get_setting("memory_profile")
+            .ok()
+            .flatten()
+            .and_then(|v| MemoryProfile::from_setting(&v))
+            .unwrap_or_else(|| {
+                let legacy_eco = db
+                    .get_setting("eco_mode")
+                    .ok()
+                    .flatten()
+                    .map(|v| v != "false")
+                    .unwrap_or(true);
+                if legacy_eco {
+                    MemoryProfile::UltraLite
+                } else {
+                    MemoryProfile::Balanced
+                }
+            });
+
         let hibernation_timeout_secs = db
             .get_setting("hibernation_timeout_secs")
             .ok()
             .flatten()
             .and_then(|v| v.parse::<u64>().ok())
-            .unwrap_or(45);
+            .unwrap_or_else(|| memory_profile.default_hibernation_timeout_secs());
 
         let google_suggest_enabled = db
             .get_setting("google_suggest_enabled")
@@ -202,16 +225,18 @@ impl BrowserState {
             .map(|v| v != "false")
             .unwrap_or(true);
 
-        let eco_mode = db
-            .get_setting("eco_mode")
-            .ok()
-            .flatten()
-            .map(|v| v != "false")
-            .unwrap_or(true);
+        let workspaces_cache = db.list_workspaces().unwrap_or_default();
+        let enabled_userscripts = db
+            .list_userscripts()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|s| s.enabled)
+            .collect();
 
         let suite_config = load_config(&paths.config_path).unwrap_or_default();
         let shield = ShieldEngine::new_with_baseline(&paths.adblock_dir, &custom_rules);
-        let env_spec = build_canonical_env_spec_with_eco(&profile_dir, is_incognito, eco_mode);
+        let env_spec =
+            build_canonical_env_spec_for_profile(&profile_dir, is_incognito, memory_profile);
         let bridge_token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
 
         Ok(Arc::new(Self {
@@ -224,45 +249,52 @@ impl BrowserState {
             env_spec,
             db,
             shield: RwLock::new(shield),
-            shield_enabled: RwLock::new(shield_enabled),
+            shield_enabled: AtomicBool::new(shield_enabled),
             shield_allowlist: RwLock::new(allowlist),
             total_blocked: AtomicU64::new(0),
             default_search_engine: RwLock::new(default_search_engine),
             hibernation_timeout_secs: AtomicU64::new(hibernation_timeout_secs),
             google_suggest_enabled: RwLock::new(google_suggest_enabled),
-            eco_mode: RwLock::new(eco_mode),
+            memory_profile: RwLock::new(memory_profile),
             suite_config: RwLock::new(suite_config),
+            workspaces_cache: RwLock::new(workspaces_cache),
+            enabled_userscripts: RwLock::new(enabled_userscripts),
             windows: Mutex::new(HashMap::new()),
             tabs: Mutex::new(HashMap::new()),
             closed_tabs: Mutex::new(Vec::new()),
-            last_ram_trim_at: Mutex::new(None),
+            emit_pending: Mutex::new(HashSet::new()),
+            trim_generation: AtomicU64::new(0),
         }))
     }
 
-    /// Schedules a gentle background working-set trim after `delay_secs` (debounced to at most once every 15s)
-    /// so cold startup / parse pages return to Windows immediately without causing page-fault thrash.
+    pub fn refresh_workspaces_cache(&self) {
+        if let Ok(list) = self.db.list_workspaces() {
+            *self.workspaces_cache.write().expect("workspaces cache") = list;
+        }
+    }
+
+    pub fn refresh_userscripts_cache(&self) {
+        if let Ok(list) = self.db.list_userscripts() {
+            *self.enabled_userscripts.write().expect("userscripts cache") =
+                list.into_iter().filter(|s| s.enabled).collect();
+        }
+    }
+
+    /// Schedules a generation-counted background working-set trim after `delay_secs`.
+    /// Newer navigations supersede older pending timers instead of being dropped by a cooldown.
     pub fn schedule_debounced_ram_trim(
         self: &Arc<Self>,
         app: AppHandle,
         window_id: String,
         delay_secs: u64,
     ) {
-        let should_schedule = {
-            let mut guard = self.last_ram_trim_at.lock().expect("trim lock");
-            let ready = guard
-                .map(|t| t.elapsed() >= std::time::Duration::from_secs(15))
-                .unwrap_or(true);
-            if ready {
-                *guard = Some(Instant::now());
-            }
-            ready
-        };
-        if !should_schedule {
-            return;
-        }
+        let gen = self.trim_generation.fetch_add(1, Ordering::AcqRel) + 1;
         let st = Arc::clone(self);
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_secs(delay_secs)).await;
+            if st.trim_generation.load(Ordering::Acquire) != gen {
+                return;
+            }
             let _ = purge_process_tree_working_set();
             st.emit_window_state(&app, &window_id);
         });
@@ -299,15 +331,16 @@ impl BrowserState {
         let active_tabs = total_tabs.saturating_sub(hibernated_tabs);
         drop(tabs_map);
 
-        let workspaces = self.db.list_workspaces().unwrap_or_default();
+        let workspaces = self.workspaces_cache.read().expect("workspaces cache").clone();
         let suite_config = self.suite_config.read().expect("suite_config").clone();
-        let shield_enabled = *self.shield_enabled.read().expect("shield enabled");
+        let shield_enabled = self.shield_enabled.load(Ordering::Relaxed);
         let shield = self
             .shield
             .read()
             .expect("shield read")
             .stats(shield_enabled, self.total_blocked.load(Ordering::Relaxed));
         let memory = collect_browser_memory_snapshot(active_tabs, hibernated_tabs, total_tabs);
+        let memory_profile = *self.memory_profile.read().expect("memory_profile");
 
         Some(BrowserWindowSnapshot {
             window_id: win.window_id.clone(),
@@ -329,7 +362,8 @@ impl BrowserState {
             default_search_engine: self.default_search_engine.read().expect("engine").clone(),
             hibernation_timeout_secs: self.hibernation_timeout_secs.load(Ordering::Relaxed),
             google_suggest_enabled: *self.google_suggest_enabled.read().expect("suggest"),
-            eco_mode: *self.eco_mode.read().expect("eco_mode"),
+            memory_profile,
+            eco_mode: memory_profile == MemoryProfile::UltraLite,
         })
     }
 
@@ -339,11 +373,35 @@ impl BrowserState {
         }
     }
 
+    /// Coalesces bursts of WebView2 navigation/title/favicon events into at most 1 snapshot emission per 50ms.
+    pub fn emit_window_state_debounced(self: &Arc<Self>, app: &AppHandle, window_id: &str) {
+        {
+            let mut pending = self.emit_pending.lock().expect("emit_pending");
+            if !pending.insert(window_id.to_string()) {
+                return;
+            }
+        }
+        let st = Arc::clone(self);
+        let app_c = app.clone();
+        let wid = window_id.to_string();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            {
+                let mut pending = st.emit_pending.lock().expect("emit_pending");
+                pending.remove(&wid);
+            }
+            st.emit_window_state(&app_c, &wid);
+        });
+    }
+
     pub fn persist_session(&self) {
         if self.is_incognito {
             return;
         }
         let windows = self.windows.lock().expect("windows");
+        if windows.is_empty() {
+            return;
+        }
         let tabs = self.tabs.lock().expect("tabs");
         let mut records = Vec::new();
         let mut order = 0i64;
@@ -363,7 +421,11 @@ impl BrowserState {
                 }
             }
         }
-        let _ = self.db.save_session_tabs(&records);
+        drop(tabs);
+        drop(windows);
+        if !records.is_empty() {
+            let _ = self.db.save_session_tabs(&records);
+        }
     }
 
     pub fn sync_window_layout(&self, app: &AppHandle, window_id: &str) {
@@ -504,6 +566,32 @@ impl BrowserState {
         app: &AppHandle,
         initial_urls: Vec<String>,
     ) -> Result<String, String> {
+        let urls = if initial_urls.is_empty() {
+            vec!["beyondcraft://newtab".to_string()]
+        } else {
+            initial_urls
+        };
+        let records: Vec<SavedTabRecord> = urls
+            .into_iter()
+            .enumerate()
+            .map(|(idx, url)| SavedTabRecord {
+                id: format!("init-{idx}"),
+                window_id: String::new(),
+                workspace_id: "main".to_string(),
+                url,
+                title: String::new(),
+                is_pinned: false,
+                sort_order: idx as i64,
+            })
+            .collect();
+        self.create_browser_window_from_saved(app, records)
+    }
+
+    pub fn create_browser_window_from_saved(
+        self: &Arc<Self>,
+        app: &AppHandle,
+        saved_tabs: Vec<SavedTabRecord>,
+    ) -> Result<String, String> {
         let wid = format!("win-{}", &Uuid::new_v4().simple().to_string()[..8]);
         let width = 1320.0;
         let height = 840.0;
@@ -593,7 +681,14 @@ impl BrowserState {
                 }
             }
             WindowEvent::CloseRequested { .. } => {
-                state_ref.persist_session();
+                let still_open = state_ref
+                    .windows
+                    .lock()
+                    .map(|w| w.contains_key(&wid_ref))
+                    .unwrap_or(false);
+                if still_open {
+                    state_ref.persist_session();
+                }
                 let (tab_ids, is_last) = {
                     let mut wins = state_ref.windows.lock().expect("windows");
                     let removed = wins.remove(&wid_ref);
@@ -625,18 +720,59 @@ impl BrowserState {
             _ => {}
         });
 
-        let urls = if initial_urls.is_empty() {
-            vec!["beyondcraft://newtab".to_string()]
+        let valid_workspaces: HashSet<String> = self
+            .workspaces_cache
+            .read()
+            .expect("workspaces cache")
+            .iter()
+            .map(|w| w.id.clone())
+            .collect();
+
+        let records = if saved_tabs.is_empty() {
+            vec![SavedTabRecord {
+                id: "init-0".to_string(),
+                window_id: wid.clone(),
+                workspace_id: "main".to_string(),
+                url: "beyondcraft://newtab".to_string(),
+                title: String::new(),
+                is_pinned: false,
+                sort_order: 0,
+            }]
         } else {
-            initial_urls
+            saved_tabs
         };
-        let last_idx = urls.len().saturating_sub(1);
-        for (idx, url) in urls.into_iter().enumerate() {
-            if idx == last_idx {
-                let _ = self.open_tab(app, &wid, &url, None, true);
+
+        let last_idx = records.len().saturating_sub(1);
+        for (idx, rec) in records.into_iter().enumerate() {
+            let ws = if valid_workspaces.contains(&rec.workspace_id) {
+                rec.workspace_id
             } else {
-                // Lazy 0-MB session restore: register sleeping tab metadata without spawning WebView2
-                let _ = self.open_hibernated_tab(&wid, &url, None);
+                "main".to_string()
+            };
+            if idx == last_idx {
+                if let Ok(mut wins) = self.windows.lock() {
+                    if let Some(w) = wins.get_mut(&wid) {
+                        w.active_workspace_id = ws.clone();
+                    }
+                }
+                let _ = self.open_tab_with_meta(
+                    app,
+                    &wid,
+                    &rec.url,
+                    Some(ws),
+                    true,
+                    rec.is_pinned,
+                );
+            } else {
+                // Lazy 0-MB session restore preserving title, workspace, and pinned flag
+                let title_override = (!rec.title.trim().is_empty()).then_some(rec.title.as_str());
+                let _ = self.open_hibernated_tab_with_meta(
+                    &wid,
+                    &rec.url,
+                    Some(ws),
+                    title_override,
+                    rec.is_pinned,
+                );
             }
         }
 
@@ -648,7 +784,14 @@ impl BrowserState {
     /// Closes a browser window safely on the main thread, persisting session state,
     /// closing all child webviews cleanly, destroying the window, and exiting the app if it was the last window.
     pub fn close_browser_window(&self, app: &AppHandle, window_id: &str) {
-        self.persist_session();
+        let still_open = self
+            .windows
+            .lock()
+            .map(|w| w.contains_key(window_id))
+            .unwrap_or(false);
+        if still_open {
+            self.persist_session();
+        }
         let (tab_ids, is_last) = {
             let mut wins = self.windows.lock().expect("windows");
             let removed = wins.remove(window_id);
@@ -690,6 +833,18 @@ impl BrowserState {
         url: &str,
         workspace_id: Option<String>,
         activate: bool,
+    ) -> Result<String, String> {
+        self.open_tab_with_meta(app, window_id, url, workspace_id, activate, false)
+    }
+
+    pub fn open_tab_with_meta(
+        self: &Arc<Self>,
+        app: &AppHandle,
+        window_id: &str,
+        url: &str,
+        workspace_id: Option<String>,
+        activate: bool,
+        is_pinned: bool,
     ) -> Result<String, String> {
         let Some(window) = app.get_window(window_id) else {
             return Err(format!("Window not found: {window_id}"));
@@ -743,7 +898,7 @@ impl BrowserState {
                         is_loading: !Self::is_internal_url(url),
                         can_go_back: false,
                         can_go_forward: false,
-                        is_pinned: false,
+                        is_pinned,
                         is_muted: false,
                         is_audible: false,
                         is_hibernated: false,
@@ -768,7 +923,10 @@ impl BrowserState {
 
         self.sync_window_layout(app, window_id);
         self.emit_window_state(app, window_id);
-        self.persist_session();
+        let st_bg = Arc::clone(self);
+        tauri::async_runtime::spawn(async move {
+            st_bg.persist_session();
+        });
         Ok(tid)
     }
 
@@ -779,6 +937,17 @@ impl BrowserState {
         url: &str,
         workspace_id: Option<String>,
     ) -> String {
+        self.open_hibernated_tab_with_meta(window_id, url, workspace_id, None, false)
+    }
+
+    pub fn open_hibernated_tab_with_meta(
+        &self,
+        window_id: &str,
+        url: &str,
+        workspace_id: Option<String>,
+        title_override: Option<&str>,
+        is_pinned: bool,
+    ) -> String {
         let tid = format!("tab-{}", &Uuid::new_v4().simple().to_string()[..10]);
         let ws = workspace_id.unwrap_or_else(|| {
             self.windows
@@ -788,7 +957,9 @@ impl BrowserState {
                 .map(|w| w.active_workspace_id.clone())
                 .unwrap_or_else(|| "main".to_string())
         });
-        let initial_title = if url == "beyondcraft://newtab" {
+        let initial_title = if let Some(t) = title_override.map(str::trim).filter(|s| !s.is_empty()) {
+            t.to_string()
+        } else if url == "beyondcraft://newtab" {
             "New Tab".to_string()
         } else if let Some(p) = url.strip_prefix("beyondcraft://") {
             format!("BeyondCraft · {p}")
@@ -811,7 +982,7 @@ impl BrowserState {
                         is_loading: false,
                         can_go_back: false,
                         can_go_forward: false,
-                        is_pinned: false,
+                        is_pinned,
                         is_muted: false,
                         is_audible: false,
                         is_hibernated: true,
@@ -935,7 +1106,16 @@ impl BrowserState {
             }
         }
 
+        let tab_workspaces: HashMap<String, String> = self
+            .tabs
+            .lock()
+            .expect("tabs")
+            .iter()
+            .map(|(k, v)| (k.clone(), v.snapshot.workspace_id.clone()))
+            .collect();
+
         let mut needs_replacement = false;
+        let mut next_active_to_wake: Option<String> = None;
         if let Ok(mut wins) = self.windows.lock() {
             if let Some(win) = wins.get_mut(window_id) {
                 let idx = win.tab_order.iter().position(|id| id == tab_id);
@@ -944,12 +1124,18 @@ impl BrowserState {
                     win.split_tab_id = None;
                 }
                 if win.active_tab_id.as_deref() == Some(tab_id) {
-                    if win.tab_order.is_empty() {
+                    let chosen = select_next_tab_after_close(
+                        &win.tab_order,
+                        idx.unwrap_or(0),
+                        &win.active_workspace_id,
+                        &tab_workspaces,
+                    );
+                    if let Some(next_id) = chosen {
+                        win.active_tab_id = Some(next_id.clone());
+                        next_active_to_wake = Some(next_id);
+                    } else {
                         win.active_tab_id = None;
                         needs_replacement = true;
-                    } else {
-                        let next_idx = idx.unwrap_or(0).min(win.tab_order.len() - 1);
-                        win.active_tab_id = Some(win.tab_order[next_idx].clone());
                     }
                 }
             }
@@ -958,9 +1144,15 @@ impl BrowserState {
         if needs_replacement {
             let _ = self.open_tab(app, window_id, "beyondcraft://newtab", None, true);
         } else {
+            if let Some(next_tid) = next_active_to_wake {
+                let _ = self.ensure_tab_webview(app, window_id, &next_tid);
+            }
             self.sync_window_layout(app, window_id);
             self.emit_window_state(app, window_id);
-            self.persist_session();
+            let st_bg = Arc::clone(self);
+            tauri::async_runtime::spawn(async move {
+                st_bg.persist_session();
+            });
         }
     }
 
@@ -1055,6 +1247,34 @@ impl BrowserState {
     }
 }
 
+/// Picks the closest remaining tab within `active_workspace_id` after closing a tab at `closed_idx`.
+/// Returns `None` when no tabs remain in `active_workspace_id` so the caller opens a fresh workspace NewTab.
+pub fn select_next_tab_after_close(
+    remaining_order: &[String],
+    closed_idx: usize,
+    active_workspace_id: &str,
+    tab_workspaces: &HashMap<String, String>,
+) -> Option<String> {
+    let ws_tabs: Vec<(usize, &String)> = remaining_order
+        .iter()
+        .enumerate()
+        .filter(|(_, tid)| {
+            tab_workspaces
+                .get(*tid)
+                .map(|ws| ws == active_workspace_id)
+                .unwrap_or(false)
+        })
+        .collect();
+    if ws_tabs.is_empty() {
+        return None;
+    }
+    ws_tabs
+        .iter()
+        .find(|(pos, _)| *pos >= closed_idx)
+        .or_else(|| ws_tabs.last())
+        .map(|(_, tid)| (*tid).clone())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1084,5 +1304,40 @@ mod tests {
             }
             _ => panic!("expected App URL"),
         }
+    }
+
+    #[test]
+    fn select_next_tab_after_close_stays_within_active_workspace() {
+        let order = vec![
+            "tab-main-1".to_string(),
+            "tab-work-1".to_string(),
+            "tab-work-2".to_string(),
+        ];
+        let mut ws_map = HashMap::new();
+        ws_map.insert("tab-main-1".to_string(), "main".to_string());
+        ws_map.insert("tab-work-1".to_string(), "work".to_string());
+        ws_map.insert("tab-work-2".to_string(), "work".to_string());
+
+        // Closing the second tab in "work" picks the remaining "work" tab, never jumping to "main"
+        assert_eq!(
+            select_next_tab_after_close(&order, 2, "work", &ws_map),
+            Some("tab-work-2".to_string())
+        );
+
+        // Closing the last tab in "empty_ws" returns None instead of focusing a tab in another workspace
+        assert_eq!(
+            select_next_tab_after_close(&order, 0, "research", &ws_map),
+            None
+        );
+    }
+
+    #[test]
+    fn default_memory_profile_is_ultra_lite_with_30s_hibernation() {
+        let suite = TempDir::new().expect("suite");
+        let appdata = TempDir::new().expect("appdata");
+        let paths = resolve_suite_paths(suite.path(), appdata.path()).expect("paths");
+        let st = BrowserState::new(paths, "default".to_string(), false).expect("state");
+        assert_eq!(*st.memory_profile.read().expect("mp"), MemoryProfile::UltraLite);
+        assert_eq!(st.hibernation_timeout_secs.load(Ordering::Relaxed), 30);
     }
 }

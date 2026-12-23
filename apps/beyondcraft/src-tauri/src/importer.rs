@@ -103,11 +103,22 @@ pub fn parse_chromium_bookmarks_json(raw_json: &str) -> CoreResult<Vec<ImportedB
     Ok(nodes)
 }
 
+fn decode_html_entities(input: &str) -> String {
+    input
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&apos;", "'")
+        .replace("&#x27;", "'")
+}
+
 fn extract_tag_text(line: &str, open_end: usize, close_tag: &str) -> Option<String> {
     let rest = &line[open_end..];
     let lower = rest.to_ascii_lowercase();
     let end = lower.find(&close_tag.to_ascii_lowercase())?;
-    Some(rest[..end].trim().to_string())
+    Some(decode_html_entities(rest[..end].trim()))
 }
 
 fn extract_href(tag_slice: &str) -> Option<String> {
@@ -118,11 +129,24 @@ fn extract_href(tag_slice: &str) -> Option<String> {
     if quote == '"' || quote == '\'' {
         let inner = &after[1..];
         let end = inner.find(quote)?;
-        Some(inner[..end].trim().to_string())
+        Some(decode_html_entities(inner[..end].trim()))
     } else {
         let end = after.find(|c: char| c.is_whitespace() || c == '>').unwrap_or(after.len());
-        Some(after[..end].trim().to_string())
+        Some(decode_html_entities(after[..end].trim()))
     }
+}
+
+fn find_anchor_start(lower_line: &str) -> Option<usize> {
+    let mut offset = 0usize;
+    while let Some(pos) = lower_line[offset..].find("<a") {
+        let abs = offset + pos;
+        let next = lower_line[abs + 2..].chars().next();
+        if matches!(next, Some(c) if c.is_whitespace()) {
+            return Some(abs);
+        }
+        offset = abs + 2;
+    }
+    None
 }
 
 pub fn parse_netscape_html_bookmarks(raw_html: &str) -> CoreResult<Vec<ImportedBookmarkNode>> {
@@ -155,7 +179,7 @@ pub fn parse_netscape_html_bookmarks(raw_html: &str) -> CoreResult<Vec<ImportedB
             }
         }
 
-        if let Some(a_start) = lower.find("<a ") {
+        if let Some(a_start) = find_anchor_start(&lower) {
             if let Some(gt) = line[a_start..].find('>') {
                 let open_tag = &line[a_start..a_start + gt + 1];
                 if let (Some(href), Some(title)) = (
@@ -193,25 +217,42 @@ pub fn parse_netscape_html_bookmarks(raw_html: &str) -> CoreResult<Vec<ImportedB
     Ok(stack.pop().map(|r| r.children).unwrap_or_default())
 }
 
-fn insert_nodes_recursive(
-    db: &BrowserDb,
+fn collect_bookmark_rows_recursive(
     nodes: &[ImportedBookmarkNode],
     parent_id: Option<&str>,
     on_toolbar: bool,
+    out: &mut Vec<crate::storage::Bookmark>,
     summary: &mut ImportSummary,
-) -> CoreResult<()> {
+) {
+    let now = chrono::Utc::now().to_rfc3339();
     for node in nodes {
+        let id = uuid::Uuid::new_v4().to_string();
         if let Some(url) = &node.url {
-            db.add_bookmark(parent_id, &node.title, Some(url), false, on_toolbar)?;
+            out.push(crate::storage::Bookmark {
+                id,
+                parent_id: parent_id.map(ToOwned::to_owned),
+                title: node.title.trim().to_string(),
+                url: Some(url.trim().to_string()),
+                is_folder: false,
+                on_toolbar,
+                created_at: now.clone(),
+            });
             summary.bookmarks_imported += 1;
         } else {
-            let folder = db.add_bookmark(parent_id, &node.title, None, true, on_toolbar)?;
+            out.push(crate::storage::Bookmark {
+                id: id.clone(),
+                parent_id: parent_id.map(ToOwned::to_owned),
+                title: node.title.trim().to_string(),
+                url: None,
+                is_folder: true,
+                on_toolbar,
+                created_at: now.clone(),
+            });
             summary.folders_imported += 1;
             let child_toolbar = on_toolbar || node.title.eq_ignore_ascii_case("Bookmarks Bar");
-            insert_nodes_recursive(db, &node.children, Some(&folder.id), child_toolbar, summary)?;
+            collect_bookmark_rows_recursive(&node.children, Some(&id), child_toolbar, out, summary);
         }
     }
-    Ok(())
 }
 
 pub fn import_bookmarks_from_file(db: &BrowserDb, file_path: &Path) -> CoreResult<ImportSummary> {
@@ -233,7 +274,9 @@ pub fn import_bookmarks_from_file(db: &BrowserDb, file_path: &Path) -> CoreResul
         folders_imported: 0,
         bookmarks_imported: 0,
     };
-    insert_nodes_recursive(db, &nodes, None, false, &mut summary)?;
+    let mut rows = Vec::new();
+    collect_bookmark_rows_recursive(&nodes, None, false, &mut rows, &mut summary);
+    db.add_bookmarks_batch(&rows)?;
     Ok(summary)
 }
 
@@ -272,19 +315,24 @@ mod tests {
 
         let html = r#"<!DOCTYPE NETSCAPE-Bookmark-file-1>
         <DL><p>
-            <DT><H3>Work</H3>
+            <DT><H3>Work &amp; Dev</H3>
             <DL><p>
-                <DT><A HREF="https://github.com">GitHub</A>
-                <DT><A HREF="https://docs.rs">Docs.rs</A>
+                <DT><A HREF="https://github.com/search?q=a&amp;b=1">GitHub&#39;s Search</A>
+                <DT><A	HREF="https://docs.rs">Docs.rs</A>
             </DL><p>
         </DL><p>"#;
         let html_nodes = parse_netscape_html_bookmarks(html).expect("parse html");
         assert_eq!(html_nodes.len(), 1);
-        assert_eq!(html_nodes[0].title, "Work");
+        assert_eq!(html_nodes[0].title, "Work & Dev");
         assert_eq!(html_nodes[0].children.len(), 2);
         assert_eq!(
             html_nodes[0].children[0].url.as_deref(),
-            Some("https://github.com")
+            Some("https://github.com/search?q=a&b=1")
+        );
+        assert_eq!(html_nodes[0].children[0].title, "GitHub's Search");
+        assert_eq!(
+            html_nodes[0].children[1].url.as_deref(),
+            Some("https://docs.rs")
         );
     }
 }

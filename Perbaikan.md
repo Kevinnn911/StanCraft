@@ -106,3 +106,17 @@ Catatan bug, root cause, dan resolusi teknis selama pengembangan dan verifikasi.
   3. Membongkar child WebView `overlay`/`sidebar` dengan `wv.close()` saat ditutup (0 MB RAM, bebas ghost controller) dan memanggil `close_browser_window` (`persist_session` + tutup semua child webviews + `win.destroy()` + `app.exit(0)` bila jendela terakhir).
 - **Verified Live (Windows 11 CDP):** Buka RAM HUD (`ok`) -> Tutup RAM HUD (`ok`) -> Vertical Sidebar ON (`ok`) -> Buka Tab Baru (`tab-...`) -> Klik tombol **X** (`exited=True`, `ExitCode=0`).
 - **Target Deadline:** 2026-12-23 (Selesai)
+
+
+### 9. 12 Bug Tersembunyi & Lonjakan 1-Tab (~100+ MB) pada BeyondCraft & StanCraft (Audit Menyeluruh)
+- **[PRIORITY]:** P1 (Stability, Correctness & Performance)
+- **Location:** `apps/beyondcraft/src-tauri/src/{adblock.rs, omnibox.rs, importer.rs, storage.rs, webview_com.rs, state.rs, commands.rs, lib.rs}`, `apps/beyondcraft/ui/src/{App.tsx, lib/tauri.ts, surfaces/ChromeOverlay.tsx, pages/DownloadsPage.tsx}`, `apps/stancraft/src-tauri/src/lib.rs`, `scripts/package-portable.ps1`
+- **Severity:** High
+- **Status:** RESOLVED
+- **Root Cause:**
+  1. `dist\beyondcraft.exe` belum diperbarui dari build sebelumnya (12.44 MB) karena proses lama mengunci file saat packaging.
+  2. `AddWebResourceRequestedFilter("*")` mencegat `data:`/`blob:`/`about:` di COM IPC; `NavigationCompleted` memanggil SQLite sinkron di COM UI thread; `build_window_snapshot` melakukan query SQLite `list_workspaces` pada setiap event tanpa coalescing; dan cooldown drop 15s pada `schedule_debounced_ram_trim` membuang trim navigasi kedua.
+  3. 12 bug fungsional: `NewWindowRequested` mematikan popup OAuth `window.open("")`/`about:blank`; Omnibox salah mengarahkan IPv4 privat ke Google, gagal memisahkan `localhost.company.com`, dan mengizinkan `data:image/svg+xml`; restore sesi membuang `title`/`workspace_id`/`is_pinned`; `close_tab` & `switch_workspace` bisa melompat workspace atau memfokuskan tab hibernated tanpa membangunkan WebView2; `blocked_count` tidak di-reset saat pindah host; `delete_bookmark` hanya menghapus 1 level; importer Netscape tidak men-decode entitas HTML dan menulis 1 transaksi per baris; `BytesReceivedChanged` menulis SQLite tanpa throttle dan UI `DownloadsPage` tidak me-refresh live; `ChromeOverlay` `useEffect` tanpa dependency array; `StanCraft` `Alt+F4` tidak mematuhi `minimize_to_tray`.
+- **Solution:** Menerapkan filter `http://*`+`https://*`, `AtomicBool` shield, 3-tier `MemoryProfile` (`--js-flags="--lite-mode --max-old-space-size=96"` + `--num-raster-threads=1`), async SQLite offload, cache `workspaces`/`enabled_userscripts`, 50 ms coalescing, generation-counter 2s RAM trim, perbaikan penuh seluruh 12 bug di atas beserta 6 regression tests baru (5 Rust + 1 Vitest), dan flag `-StopRunning` di `scripts/package-portable.ps1`.
+- **Verified Live (Windows 11):** 67/67 tests lulus, `dist\beyondcraft.exe` (11.18 MB) Idle **23.9–24.5 MB**, 1 tab Google peak **91.7 MB** -> settled **17.0–33.1 MB**, 10 tab **13.6–33.0 MB**, `WM_CLOSE` exit=0, dan `dist\stancraft.exe` (6.29 MB) `CloseMainWindow` -> `stayedAlive=True, mainHidden=True`.
+- **Target Deadline:** 2026-12-23 (Selesai)

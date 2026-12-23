@@ -22,7 +22,7 @@ use crate::webview_com::{
     add_profile_extension_to_webview, find_in_tab_webview, navigate_back_webview,
     navigate_forward_webview, open_devtools_for_webview, reload_webview,
     remove_profile_extension_from_webview, set_muted_for_webview,
-    set_profile_extension_enabled_on_webview, set_zoom_for_webview,
+    set_profile_extension_enabled_on_webview, set_zoom_for_webview, MemoryProfile,
 };
 use chrono::Utc;
 use stancraft_core::config::{save_config, SuiteConfig};
@@ -181,7 +181,10 @@ pub async fn navigate_omnibox(
         }
         state.sync_window_layout(&app, &wid);
         state.emit_window_state(&app, &wid);
-        state.persist_session();
+        let st_bg = Arc::clone(&state);
+        tauri::async_runtime::spawn(async move {
+            st_bg.persist_session();
+        });
     } else {
         let _ = state.open_tab(&app, &wid, &target_url, None, true)?;
     }
@@ -580,32 +583,18 @@ pub async fn switch_workspace(
     if let Ok(mut wins) = state.windows.lock() {
         if let Some(w) = wins.get_mut(&wid) {
             w.active_workspace_id = workspace_id.clone();
-            if let Some(tid) = first_tab {
+            if let Some(tid) = first_tab.clone() {
                 w.active_tab_id = Some(tid);
             }
         }
     }
 
-    let has_tab = state
-        .windows
-        .lock()
-        .expect("wins")
-        .get(&wid)
-        .map(|w| {
-            let tabs = state.tabs.lock().expect("tabs");
-            w.tab_order.iter().any(|tid| {
-                tabs.get(tid)
-                    .map(|t| t.snapshot.workspace_id == workspace_id)
-                    .unwrap_or(false)
-            })
-        })
-        .unwrap_or(false);
-
-    if !has_tab {
-        let _ = state.open_tab(&app, &wid, "beyondcraft://newtab", Some(workspace_id), true)?;
-    } else {
+    if let Some(tid) = first_tab {
+        let _ = state.ensure_tab_webview(&app, &wid, &tid);
         state.sync_window_layout(&app, &wid);
         state.emit_window_state(&app, &wid);
+    } else {
+        let _ = state.open_tab(&app, &wid, "beyondcraft://newtab", Some(workspace_id), true)?;
     }
     Ok(())
 }
@@ -623,6 +612,7 @@ pub fn create_workspace(
         .db
         .create_workspace(&name, icon.as_deref().unwrap_or("layers"))
         .map_err(|e| e.to_string())?;
+    state.refresh_workspaces_cache();
     state.emit_window_state(&app, &wid);
     Ok(rec)
 }
@@ -789,7 +779,7 @@ pub fn toggle_shield(
     window_id: Option<String>,
     enabled: bool,
 ) -> Result<ShieldStats, String> {
-    *state.shield_enabled.write().expect("shield enabled") = enabled;
+    state.shield_enabled.store(enabled, Ordering::Relaxed);
     let _ = state
         .db
         .set_setting("shield_enabled", if enabled { "true" } else { "false" });
@@ -846,7 +836,7 @@ pub fn save_shield_custom_rules(
         .map_err(|e| e.to_string())?;
     let custom: Vec<String> = rules_text.lines().map(ToOwned::to_owned).collect();
     let rebuilt = ShieldEngine::new_with_baseline(&state.paths.adblock_dir, &custom);
-    let enabled = *state.shield_enabled.read().expect("enabled");
+    let enabled = state.shield_enabled.load(Ordering::Relaxed);
     let stats = rebuilt.stats(enabled, state.total_blocked.load(Ordering::Relaxed));
     *state.shield.write().expect("shield write") = rebuilt;
     Ok(stats)
@@ -867,7 +857,7 @@ pub async fn refresh_shield_filter_lists(
         .map(|raw| raw.lines().map(ToOwned::to_owned).collect())
         .unwrap_or_default();
     let rebuilt = ShieldEngine::new_with_baseline(&state.paths.adblock_dir, &custom);
-    let enabled = *state.shield_enabled.read().expect("enabled");
+    let enabled = state.shield_enabled.load(Ordering::Relaxed);
     let stats = rebuilt.stats(enabled, state.total_blocked.load(Ordering::Relaxed));
     *state.shield.write().expect("shield") = rebuilt;
     Ok(stats)
@@ -1045,12 +1035,15 @@ pub fn save_userscript(
         updated_at: Utc::now().to_rfc3339(),
     };
     state.db.upsert_userscript(&rec).map_err(|e| e.to_string())?;
+    state.refresh_userscripts_cache();
     Ok(rec)
 }
 
 #[tauri::command]
 pub fn delete_userscript(state: State<'_, Arc<BrowserState>>, id: String) -> Result<(), String> {
-    state.db.delete_userscript(&id).map_err(|e| e.to_string())
+    state.db.delete_userscript(&id).map_err(|e| e.to_string())?;
+    state.refresh_userscripts_cache();
+    Ok(())
 }
 
 #[tauri::command]
@@ -1079,6 +1072,7 @@ pub struct UpdateBrowserSettingsInput {
     pub default_search_engine: Option<String>,
     pub hibernation_timeout_secs: Option<u64>,
     pub google_suggest_enabled: Option<bool>,
+    pub memory_profile: Option<MemoryProfile>,
     pub eco_mode: Option<bool>,
     pub suite_config: Option<SuiteConfig>,
 }
@@ -1105,11 +1099,26 @@ pub fn update_browser_settings(
             .db
             .set_setting("google_suggest_enabled", if sug { "true" } else { "false" });
     }
-    if let Some(eco) = input.eco_mode {
-        *state.eco_mode.write().expect("eco_mode") = eco;
-        let _ = state
-            .db
-            .set_setting("eco_mode", if eco { "true" } else { "false" });
+    let resolved_profile = input.memory_profile.or_else(|| {
+        input.eco_mode.map(|eco| {
+            if eco {
+                MemoryProfile::UltraLite
+            } else {
+                MemoryProfile::Balanced
+            }
+        })
+    });
+    if let Some(profile) = resolved_profile {
+        *state.memory_profile.write().expect("memory_profile") = profile;
+        let _ = state.db.set_setting("memory_profile", profile.as_str());
+        let _ = state.db.set_setting(
+            "eco_mode",
+            if profile == MemoryProfile::UltraLite {
+                "true"
+            } else {
+                "false"
+            },
+        );
     }
     if let Some(cfg) = input.suite_config {
         save_config(&state.paths.config_path, &cfg).map_err(|e| e.to_string())?;

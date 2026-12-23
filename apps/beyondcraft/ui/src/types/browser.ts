@@ -4,6 +4,7 @@ import type { ThemeMode } from "@stancraft/ui";
 
 export type LayoutMode = "horizontal" | "vertical" | "zen";
 export type SidebarDrawer = "none" | "bookmarks" | "history" | "downloads" | "extensions";
+export type MemoryProfile = "ultra_lite" | "balanced" | "performance";
 export type OverlayKind =
   | "none"
   | "omnibox"
@@ -86,6 +87,7 @@ export interface BrowserWindowSnapshot {
   default_search_engine: string;
   hibernation_timeout_secs: number;
   google_suggest_enabled: boolean;
+  memory_profile: MemoryProfile;
   eco_mode: boolean;
 }
 

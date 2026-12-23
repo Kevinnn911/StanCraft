@@ -12,6 +12,7 @@ import type {
   HistoryEntry,
   ImportSummary,
   LayoutMode,
+  MemoryProfile,
   OmniboxSuggestion,
   OverlayKind,
   ProfileInfo,
@@ -25,6 +26,7 @@ import type {
 export interface BeyondCraftApi {
   getWindowSnapshot: (windowId?: string) => Promise<BrowserWindowSnapshot>;
   onStateUpdated: (cb: (snap: BrowserWindowSnapshot) => void) => Promise<UnlistenFn>;
+  onDownloadsUpdated: (cb: () => void) => Promise<UnlistenFn>;
   openTab: (args: {
     windowId?: string;
     url?: string;
@@ -108,6 +110,7 @@ export interface BeyondCraftApi {
     defaultSearchEngine?: string;
     hibernationTimeoutSecs?: number;
     googleSuggestEnabled?: boolean;
+    memoryProfile?: MemoryProfile;
     ecoMode?: boolean;
     suiteConfig?: SuiteConfig;
   }) => Promise<void>;
@@ -121,6 +124,7 @@ export const browserApi: BeyondCraftApi = {
   getWindowSnapshot: (windowId) => invoke("get_window_snapshot", { windowId: windowId ?? null }),
   onStateUpdated: (cb) =>
     listen<BrowserWindowSnapshot>("beyondcraft://state-updated", (e) => cb(e.payload)),
+  onDownloadsUpdated: (cb) => listen("beyondcraft://downloads-updated", () => cb()),
   openTab: ({ windowId, url, workspaceId, activate }) =>
     invoke("open_tab", {
       windowId: windowId ?? null,
@@ -228,6 +232,7 @@ export const browserApi: BeyondCraftApi = {
     defaultSearchEngine,
     hibernationTimeoutSecs,
     googleSuggestEnabled,
+    memoryProfile,
     ecoMode,
     suiteConfig,
   }) =>
@@ -237,6 +242,7 @@ export const browserApi: BeyondCraftApi = {
         default_search_engine: defaultSearchEngine ?? null,
         hibernation_timeout_secs: hibernationTimeoutSecs ?? null,
         google_suggest_enabled: googleSuggestEnabled ?? null,
+        memory_profile: memoryProfile ?? null,
         eco_mode: ecoMode ?? null,
         suite_config: suiteConfig ?? null,
       },

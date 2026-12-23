@@ -58,18 +58,30 @@ pub fn build_search_url(engine: &str, query: &str) -> (String, String) {
     }
 }
 
+fn extract_bare_host(input: &str) -> &str {
+    let host_part = input.split('/').next().unwrap_or(input);
+    if host_part.starts_with('[') {
+        host_part
+            .split(']')
+            .next()
+            .map(|s| s.trim_start_matches('['))
+            .unwrap_or(host_part)
+    } else {
+        host_part.split(':').next().unwrap_or(host_part)
+    }
+}
+
 fn looks_like_host_or_url(input: &str) -> bool {
     if input.contains(char::is_whitespace) {
         return false;
     }
-    if input.starts_with("localhost")
-        || input.starts_with("127.0.0.1")
-        || input.starts_with("[::1]")
-    {
+    let host_only = extract_bare_host(input);
+    if host_only.eq_ignore_ascii_case("localhost") || host_only == "::1" {
         return true;
     }
-    let host_part = input.split('/').next().unwrap_or(input);
-    let host_only = host_part.split(':').next().unwrap_or(host_part);
+    if host_only.parse::<std::net::Ipv4Addr>().is_ok() {
+        return true;
+    }
     if host_only.contains('.') {
         let parts: Vec<&str> = host_only.split('.').collect();
         if parts.len() >= 2
@@ -78,7 +90,7 @@ fn looks_like_host_or_url(input: &str) -> bool {
             })
         {
             let tld = parts.last().copied().unwrap_or("");
-            return tld.len() >= 2;
+            return tld.len() >= 2 && tld.chars().any(|c| c.is_ascii_alphabetic());
         }
     }
     false
@@ -123,6 +135,8 @@ pub fn classify_input(raw_input: &str, default_engine: &str) -> CoreResult<Omnib
     if lower.starts_with("javascript:")
         || lower.starts_with("vbscript:")
         || lower.starts_with("data:text/html")
+        || lower.starts_with("data:image/svg+xml")
+        || lower.starts_with("data:application/xhtml+xml")
     {
         return Err(CoreError::SecurityViolation(
             "Navigation to executable script schemes from the omnibox is blocked.".to_string(),
@@ -162,16 +176,11 @@ pub fn classify_input(raw_input: &str, default_engine: &str) -> CoreResult<Omnib
     }
 
     if looks_like_host_or_url(trimmed) {
-        let scheme = if lower.starts_with("localhost")
-            || lower.starts_with("127.")
-            || lower.starts_with("[::1]")
-            || lower.starts_with("192.168.")
-            || lower.starts_with("10.")
-        {
-            "http"
-        } else {
-            "https"
-        };
+        let bare_host = extract_bare_host(&lower);
+        let is_local_or_ip = bare_host == "localhost"
+            || bare_host == "::1"
+            || bare_host.parse::<std::net::Ipv4Addr>().is_ok();
+        let scheme = if is_local_or_ip { "http" } else { "https" };
         let candidate = format!("{scheme}://{trimmed}");
         if Url::parse(&candidate).is_ok() {
             return Ok(OmniboxAction::Navigate { url: candidate });
@@ -272,5 +281,29 @@ mod tests {
         assert!(classify_input("beyondcraft://settings';alert(1);//", "google").is_err());
         assert!(classify_input("beyondcraft://unknown-route", "google").is_err());
         assert!(classify_input("beyondcraft://extensions", "google").is_ok());
+    }
+
+    #[test]
+    fn omnibox_handles_private_ipv4_localhost_subdomains_and_blocks_svg_data_urls() {
+        assert_eq!(
+            classify_input("192.168.1.1", "google").expect("lan ipv4"),
+            OmniboxAction::Navigate {
+                url: "http://192.168.1.1".to_string()
+            }
+        );
+        assert_eq!(
+            classify_input("10.0.0.1:8080/status", "google").expect("lan ipv4 port"),
+            OmniboxAction::Navigate {
+                url: "http://10.0.0.1:8080/status".to_string()
+            }
+        );
+        assert_eq!(
+            classify_input("localhost.company.com", "google").expect("public domain"),
+            OmniboxAction::Navigate {
+                url: "https://localhost.company.com".to_string()
+            }
+        );
+        assert!(classify_input("data:image/svg+xml,<svg onload=alert(1)>", "google").is_err());
+        assert!(classify_input("data:application/xhtml+xml,<html/>", "google").is_err());
     }
 }

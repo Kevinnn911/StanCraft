@@ -10,7 +10,33 @@ export function DownloadsPage({ api }: { api: BeyondCraftApi }): JSX.Element {
   const [items, setItems] = useState<DownloadRecord[]>([]);
 
   useEffect(() => {
-    void api.listDownloads().then(setItems).catch(() => {});
+    let active = true;
+    const load = (): void => {
+      void api
+        .listDownloads()
+        .then((rows) => {
+          if (active) {
+            setItems(rows);
+          }
+        })
+        .catch(() => {});
+    };
+    load();
+    let unlisten: (() => void) | null = null;
+    void api
+      .onDownloadsUpdated(() => {
+        if (active) {
+          load();
+        }
+      })
+      .then((fn) => {
+        unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+      unlisten?.();
+    };
   }, [api]);
 
   return (

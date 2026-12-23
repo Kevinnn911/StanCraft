@@ -246,6 +246,36 @@ impl BrowserDb {
         Ok(bm)
     }
 
+    pub fn add_bookmarks_batch(&self, items: &[Bookmark]) -> CoreResult<()> {
+        if items.is_empty() {
+            return Ok(());
+        }
+        let mut conn = self.conn.lock().expect("db mutex poisoned");
+        let tx = conn.transaction().map_err(sql_err)?;
+        {
+            let mut stmt = tx
+                .prepare(
+                    "INSERT INTO bookmarks (id, parent_id, title, url, is_folder, on_toolbar, created_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                )
+                .map_err(sql_err)?;
+            for bm in items {
+                stmt.execute(params![
+                    bm.id,
+                    bm.parent_id,
+                    bm.title,
+                    bm.url,
+                    i32::from(bm.is_folder),
+                    i32::from(bm.on_toolbar),
+                    bm.created_at
+                ])
+                .map_err(sql_err)?;
+            }
+        }
+        tx.commit().map_err(sql_err)?;
+        Ok(())
+    }
+
     pub fn list_bookmarks(&self) -> CoreResult<Vec<Bookmark>> {
         let conn = self.conn.lock().expect("db mutex poisoned");
         let mut stmt = conn
@@ -272,8 +302,16 @@ impl BrowserDb {
 
     pub fn delete_bookmark(&self, id: &str) -> CoreResult<()> {
         let conn = self.conn.lock().expect("db mutex poisoned");
-        conn.execute("DELETE FROM bookmarks WHERE id = ?1 OR parent_id = ?1", params![id])
-            .map_err(sql_err)?;
+        conn.execute(
+            "WITH RECURSIVE subtree(id) AS (
+                SELECT ?1
+                UNION ALL
+                SELECT b.id FROM bookmarks b JOIN subtree s ON b.parent_id = s.id
+            )
+            DELETE FROM bookmarks WHERE id IN (SELECT id FROM subtree)",
+            params![id],
+        )
+        .map_err(sql_err)?;
         Ok(())
     }
 
@@ -834,5 +872,56 @@ mod tests {
         db.record_visit("https://example.org", "Example")
             .expect("visit");
         assert_eq!(db.list_history(None, 10).expect("hist").len(), 1);
+    }
+
+    #[test]
+    fn recursive_bookmark_delete_removes_nested_grandchildren_and_batch_import_works() {
+        let db = BrowserDb::open_in_memory().expect("in-memory");
+        let now = "2026-12-23T00:00:00Z".to_string();
+        let batch = vec![
+            Bookmark {
+                id: "root-f".to_string(),
+                parent_id: None,
+                title: "Root".to_string(),
+                url: None,
+                is_folder: true,
+                on_toolbar: true,
+                created_at: now.clone(),
+            },
+            Bookmark {
+                id: "child-f".to_string(),
+                parent_id: Some("root-f".to_string()),
+                title: "Child".to_string(),
+                url: None,
+                is_folder: true,
+                on_toolbar: true,
+                created_at: now.clone(),
+            },
+            Bookmark {
+                id: "grandchild-url".to_string(),
+                parent_id: Some("child-f".to_string()),
+                title: "Deep Link".to_string(),
+                url: Some("https://rust-lang.org".to_string()),
+                is_folder: false,
+                on_toolbar: true,
+                created_at: now.clone(),
+            },
+            Bookmark {
+                id: "unrelated-url".to_string(),
+                parent_id: None,
+                title: "Keep Me".to_string(),
+                url: Some("https://example.com".to_string()),
+                is_folder: false,
+                on_toolbar: false,
+                created_at: now,
+            },
+        ];
+        db.add_bookmarks_batch(&batch).expect("batch insert");
+        assert_eq!(db.list_bookmarks().expect("list").len(), 4);
+
+        db.delete_bookmark("root-f").expect("recursive delete");
+        let remaining = db.list_bookmarks().expect("remaining");
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].id, "unrelated-url");
     }
 }

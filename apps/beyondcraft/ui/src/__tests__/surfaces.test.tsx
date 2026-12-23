@@ -86,9 +86,10 @@ function makeSnapshot(overrides: Partial<BrowserWindowSnapshot> = {}): BrowserWi
       estimated_saved_bytes: 95 * 1024 * 1024,
     },
     default_search_engine: "google",
-    hibernation_timeout_secs: 60,
+    hibernation_timeout_secs: 30,
     google_suggest_enabled: true,
-    eco_mode: false,
+    memory_profile: "ultra_lite",
+    eco_mode: true,
     ...overrides,
   };
 }
@@ -97,6 +98,7 @@ function makeMockApi(): BeyondCraftApi {
   return {
     getWindowSnapshot: vi.fn().mockResolvedValue(makeSnapshot()),
     onStateUpdated: vi.fn().mockResolvedValue(() => {}),
+    onDownloadsUpdated: vi.fn().mockResolvedValue(() => {}),
     openTab: vi.fn().mockResolvedValue("tab-3"),
     activateTab: vi.fn().mockResolvedValue(undefined),
     closeTab: vi.fn().mockResolvedValue(undefined),

@@ -90,3 +90,21 @@ Log implementasi resmi proyek **StanCraft Suite Launcher** dan **BeyondCraft Bro
   - Idle / NewTab: **21.4 MB** (7 proses; Rust Host **2.0 MB**, GPU **3.2 MB**)
   - **10 Tab Terbuka** (9 sleeping 0 MB + Google aktif): **44.9 MB** (7 proses; Rust Host **2.9 MB**, GPU **2.5 MB**)
   - **GitHub Homepage aktif** (animasi berat): **73.0 MB** (7 proses; turun dari ~610–880 MB awal — **5x–10x lebih ringan dari Firefox/Chrome/Edge**)
+
+
+## [DONE] BeyondCraft v0.2 Speed, Anti-Spike Optimization & 12-Bug Zero-Defect Hardening Pass
+
+- **Status:** `[DONE]` — Terverifikasi penuh (67/67 automated tests: 49 Rust + 18 Vitest, `cargo clippy --workspace --all-targets -- -D warnings` 0 peringatan, `tsc` & `eslint --max-warnings 0` 0 peringatan, `dist\` diperbarui bersih, dan benchmark + uji tray live Windows 11 lulus)
+- **Feature:**
+  1. **Fast-Path Shield & Zero-Lock IPC (`webview_com.rs`, `adblock.rs`):** Membatasi filter `WebResourceRequested` hanya pada `http://*` dan `https://*` (sehingga `data:`, `blob:`, `about:` tidak melintasi COM IPC), mengganti `shield_enabled` menjadi `AtomicBool`, melewati origin `tauri.localhost`/`localhost:1421` sebelum mengunci `tabs`/`shield`, dan early-return saat allowlist kosong.
+  2. **3-Tier Engine Memory Profile (`webview_com.rs`, `state.rs`, `commands.rs`, `PerformancePage.tsx`, `ChromeOverlay.tsx`):** Memperkenalkan profil **Ultra-Lite** (default: `--js-flags="--lite-mode --max-old-space-size=96"`, Eco GPU off, 1 renderer, `--num-raster-threads=1`, auto-sleep 30s), **Balanced** (HW GPU 32 MB pool, `--js-flags="--optimize-for-size --max-old-space-size=192"`, hingga 2 renderer, 60s), dan **Performance** (full GPU/WebGL/4K, hingga 4 renderer, 5 menit), lengkap dengan migrasi otomatis dari flag `eco_mode` lama.
+  3. **Zero-SQLite Hot Path & 50 ms Event Coalescing (`state.rs`, `webview_com.rs`, `commands.rs`):** Memindahkan `record_visit`, `persist_session`, dan `upsert_download` ke Tokio async worker di luar thread COM WebView2; men-cache `workspaces` dan `enabled_userscripts` di memori; menggabungkan rentetan event navigasi via `emit_window_state_debounced` (50 ms); dan mengganti cooldown drop 15s dengan generation-counter post-load RAM trim 2 detik.
+  4. **12-Bug Zero-Defect Hardening Pass:** Menangani OAuth `window.open("")`/`about:blank` popups via `classify_new_window_uri`, IPv4 privat (`192.168.x.x`, `10.x.x.x`) + strict `localhost` + blokir `data:image/svg+xml` di Omnibox, restorasi sesi penuh `SavedTabRecord` (menjaga `title`, `workspace_id`, `is_pinned`), penutupan tab sadar-workspace + bangun otomatis tab hibernated (`close_tab` & `switch_workspace`), reset `blocked_count` per-origin di `NavigationStarting`, penghapusan folder bookmark rekursif (`WITH RECURSIVE`) + batch import transaksional + HTML entity decoding Netscape, progress download live (`beyondcraft://downloads-updated`, throttle 500 ms), perbaikan listener churn `ChromeOverlay`, `WindowEvent::CloseRequested` minimize-to-tray pada `StanCraft` (`Builder::on_window_event`), serta flag `-StopRunning` + guard lock pada `scripts/package-portable.ps1`.
+- **Technical Implementation:** `adblock.rs`, `omnibox.rs`, `importer.rs`, `storage.rs`, `webview_com.rs`, `state.rs`, `commands.rs`, `lib.rs` (BeyondCraft & StanCraft), `types/browser.ts`, `lib/tauri.ts`, `App.tsx`, `PerformancePage.tsx`, `DownloadsPage.tsx`, `ChromeOverlay.tsx`, `surfaces.test.tsx`, `pages.test.tsx`, `scripts/package-portable.ps1`.
+- **Impact (Verified Live Windows 11 `PrivateWorkingSet` pada `dist\beyondcraft.exe` 11.18 MB):**
+  - Idle (NewTab): `t=2s: 76.7 MB` -> **`t=4s: 23.9 MB`** -> **`t=6s: 24.5 MB`** (`WM_CLOSE exit=0`)
+  - 1 Tab (`google.com`): Peak `t=2s: 91.7 MB` -> **`t=5s: 17.0 MB`** -> **`t=8s: 33.1 MB`** (`WM_CLOSE exit=0`)
+  - 10 Tab (9 lazy 0 MB + Google aktif): **`t=3s: 13.6 MB`** -> **`t=6s: 33.0 MB`** (`WM_CLOSE exit=0`)
+  - 1 Tab (`github.com` animasi berat): `t=2s: 84.3 MB` -> settles **`t=8s: 122.8 MB`** (`WM_CLOSE exit=0`)
+  - `dist\stancraft.exe` (6.29 MB): `WM_CLOSE` terverifikasi `stayedAlive=True, mainHidden=True` (minimize ke tray tanpa exit).
+  - `C:\CraftbyAlbert\Craft Anything\craft-anything.exe` tetap 100% utuh (SHA-256 `C722BB93E201354A88AE8486DDF26321FDD451E5F20F6D3C462C219035297DB3`).

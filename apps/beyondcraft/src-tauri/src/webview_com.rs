@@ -14,10 +14,73 @@ use uuid::Uuid;
 pub const CLEAN_CHROMIUM_USER_AGENT: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36";
 
-pub const CANONICAL_ADDITIONAL_ARGS: &str =
-    "--enable-low-end-device-mode --force-gpu-mem-available-mb=32 --num-raster-threads=1 --process-per-site --renderer-process-limit=1 --js-flags=--lite-mode --v8-cache-options=none --disk-cache-size=52428800 --media-cache-size=33554432 --disable-site-isolation-trials --enable-aggressive-domstorage-flushing --disable-accelerated-2d-canvas --disable-gpu-shader-disk-cache --gpu-program-cache-size-kb=1024 --disable-crash-reporter --disable-breakpad --disable-background-networking --disable-component-update --disable-domain-reliability --disable-sync --no-pings --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,msEdgeSidebarV2,OptimizationHints,Translate,MediaRouter,CalculateNativeWinOcclusion,Prerender2,BackForwardCache,AutofillServerCommunication,HeavyAdPrivacyMitigations,InterestFeedContentSuggestions,LensStandalone,MetricsReporting,PasswordLeakDetection,PreloadMediaEngagementData,PrivacySandboxAdsAPIsOverride,SparseProfileCache,SubresourceWebBundles";
+pub const ULTRA_LITE_ADDITIONAL_ARGS: &str = r#"--enable-low-end-device-mode --force-gpu-mem-available-mb=32 --num-raster-threads=1 --process-per-site --renderer-process-limit=1 --js-flags="--lite-mode --max-old-space-size=96" --v8-cache-options=none --disk-cache-size=52428800 --media-cache-size=33554432 --disable-site-isolation-trials --enable-aggressive-domstorage-flushing --disable-accelerated-2d-canvas --disable-gpu --disable-gpu-compositing --disable-gpu-shader-disk-cache --gpu-program-cache-size-kb=1024 --disable-crash-reporter --disable-breakpad --disable-background-networking --disable-component-update --disable-domain-reliability --disable-sync --no-pings --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,msEdgeSidebarV2,OptimizationHints,Translate,MediaRouter,CalculateNativeWinOcclusion,Prerender2,BackForwardCache,AutofillServerCommunication,HeavyAdPrivacyMitigations,InterestFeedContentSuggestions,LensStandalone,MetricsReporting,PasswordLeakDetection,PreloadMediaEngagementData,PrivacySandboxAdsAPIsOverride,SparseProfileCache,SubresourceWebBundles"#;
 
-pub const ECO_MODE_GPU_ARGS: &str = "--disable-gpu --disable-gpu-compositing";
+pub const BALANCED_ADDITIONAL_ARGS: &str = r#"--enable-low-end-device-mode --force-gpu-mem-available-mb=32 --num-raster-threads=1 --process-per-site --renderer-process-limit=2 --js-flags="--optimize-for-size --max-old-space-size=192" --disk-cache-size=104857600 --media-cache-size=67108864 --enable-aggressive-domstorage-flushing --disable-gpu-shader-disk-cache --gpu-program-cache-size-kb=1024 --disable-crash-reporter --disable-breakpad --disable-background-networking --disable-component-update --disable-domain-reliability --disable-sync --no-pings --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,msEdgeSidebarV2,OptimizationHints,Translate,MediaRouter,CalculateNativeWinOcclusion,Prerender2,BackForwardCache"#;
+
+pub const PERFORMANCE_ADDITIONAL_ARGS: &str =
+    "--process-per-site --renderer-process-limit=4 --gpu-program-cache-size-kb=4096 --disable-background-networking --disable-component-update --disable-domain-reliability --disable-sync --no-pings --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,msEdgeSidebarV2";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoryProfile {
+    #[default]
+    UltraLite,
+    Balanced,
+    Performance,
+}
+
+impl MemoryProfile {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::UltraLite => "ultra_lite",
+            Self::Balanced => "balanced",
+            Self::Performance => "performance",
+        }
+    }
+
+    pub fn from_setting(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "ultra_lite" | "ultralite" | "eco" => Some(Self::UltraLite),
+            "balanced" => Some(Self::Balanced),
+            "performance" | "perf" => Some(Self::Performance),
+            _ => None,
+        }
+    }
+
+    pub fn default_hibernation_timeout_secs(self) -> u64 {
+        match self {
+            Self::UltraLite => 30,
+            Self::Balanced => 60,
+            Self::Performance => 300,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NewWindowPolicy {
+    OpenInTab,
+    AllowNativePopup,
+    Block,
+}
+
+pub fn classify_new_window_uri(uri: &str) -> NewWindowPolicy {
+    let trimmed = uri.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("http://") || lower.starts_with("https://") {
+        NewWindowPolicy::OpenInTab
+    } else if trimmed.is_empty() || lower == "about:blank" {
+        NewWindowPolicy::AllowNativePopup
+    } else {
+        NewWindowPolicy::Block
+    }
+}
+
+pub fn extract_url_host(raw: &str) -> Option<String> {
+    url::Url::parse(raw)
+        .ok()
+        .and_then(|u| u.host_str().map(|h| h.to_ascii_lowercase()))
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WebViewEnvSpec {
@@ -29,7 +92,7 @@ pub struct WebViewEnvSpec {
 }
 
 pub fn build_canonical_env_spec(profile_dir: &Path, incognito: bool) -> WebViewEnvSpec {
-    build_canonical_env_spec_with_eco(profile_dir, incognito, false)
+    build_canonical_env_spec_for_profile(profile_dir, incognito, MemoryProfile::UltraLite)
 }
 
 pub fn build_canonical_env_spec_with_eco(
@@ -37,11 +100,25 @@ pub fn build_canonical_env_spec_with_eco(
     incognito: bool,
     eco_mode: bool,
 ) -> WebViewEnvSpec {
-    let additional_browser_args = if eco_mode {
-        format!("{CANONICAL_ADDITIONAL_ARGS} {ECO_MODE_GPU_ARGS}")
+    let profile = if eco_mode {
+        MemoryProfile::UltraLite
     } else {
-        CANONICAL_ADDITIONAL_ARGS.to_string()
+        MemoryProfile::Balanced
     };
+    build_canonical_env_spec_for_profile(profile_dir, incognito, profile)
+}
+
+pub fn build_canonical_env_spec_for_profile(
+    profile_dir: &Path,
+    incognito: bool,
+    profile: MemoryProfile,
+) -> WebViewEnvSpec {
+    let additional_browser_args = match profile {
+        MemoryProfile::UltraLite => ULTRA_LITE_ADDITIONAL_ARGS,
+        MemoryProfile::Balanced => BALANCED_ADDITIONAL_ARGS,
+        MemoryProfile::Performance => PERFORMANCE_ADDITIONAL_ARGS,
+    }
+    .to_string();
     WebViewEnvSpec {
         data_directory: profile_dir.join("webview2"),
         browser_extensions_enabled: true,
@@ -716,6 +793,9 @@ pub fn attach_tab_com_hooks(
     window_id: String,
     tab_id: String,
 ) {
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+    use tauri::Emitter;
     use webview2_com::Microsoft::Web::WebView2::Win32::{
         ICoreWebView2_15, ICoreWebView2_2, ICoreWebView2_4, ICoreWebView2_8,
         COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED, COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED,
@@ -755,9 +835,11 @@ pub fn attach_tab_com_hooks(
             AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(|_, _| Ok(())));
         let _ = core.AddScriptToExecuteOnDocumentCreated(&script_h, &init_handler);
 
-        // 2. WebResourceRequested -> Beyonder Shield Network Blocker
-        let star_h = HSTRING::from("*");
-        let _ = core.AddWebResourceRequestedFilter(&star_h, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
+        // 2. WebResourceRequested -> Beyonder Shield Network Blocker (HTTP/HTTPS only to skip data:/blob:/about: COM IPC)
+        let http_h = HSTRING::from("http://*");
+        let https_h = HSTRING::from("https://*");
+        let _ = core.AddWebResourceRequestedFilter(&http_h, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
+        let _ = core.AddWebResourceRequestedFilter(&https_h, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
         let env_opt = core
             .cast::<ICoreWebView2_2>()
             .ok()
@@ -771,7 +853,7 @@ pub fn attach_tab_com_hooks(
                 let Some(args) = args_opt else {
                     return Ok(());
                 };
-                if !*st.shield_enabled.read().expect("shield enabled") {
+                if !st.shield_enabled.load(Ordering::Relaxed) {
                     return Ok(());
                 }
                 let Ok(req) = args.Request() else {
@@ -782,6 +864,12 @@ pub fn attach_tab_com_hooks(
                     return Ok(());
                 }
                 let req_url = take_pwstr(uri_pw);
+                if req_url.starts_with("http://tauri.localhost")
+                    || req_url.starts_with("https://tauri.localhost")
+                    || req_url.starts_with("http://localhost:1421")
+                {
+                    return Ok(());
+                }
                 let mut ctx = COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL;
                 let _ = args.ResourceContext(&mut ctx);
                 let res_type = resource_context_to_str(ctx);
@@ -820,7 +908,7 @@ pub fn attach_tab_com_hooks(
             let _ = core.add_WebResourceRequested(&handler, &mut token);
         }
 
-        // 3. NavigationStarting -> loading indicator
+        // 3. NavigationStarting -> loading indicator + per-origin blocked_count reset
         {
             let st = Arc::clone(&state);
             let app_c = app.clone();
@@ -835,11 +923,16 @@ pub fn attach_tab_com_hooks(
                         if !uri.contains("tauri.localhost") && !uri.starts_with("http://localhost:1421") {
                             if let Ok(mut tabs) = st.tabs.lock() {
                                 if let Some(t) = tabs.get_mut(&tid) {
+                                    let prev_host = extract_url_host(&t.snapshot.url);
+                                    let next_host = extract_url_host(&uri);
+                                    if prev_host != next_host {
+                                        t.snapshot.blocked_count = 0;
+                                    }
                                     t.snapshot.url = uri;
                                     t.snapshot.is_loading = true;
                                 }
                             }
-                            st.emit_window_state(&app_c, &wid);
+                            st.emit_window_state_debounced(&app_c, &wid);
                         }
                     }
                 }
@@ -848,7 +941,7 @@ pub fn attach_tab_com_hooks(
             let _ = core.add_NavigationStarting(&handler, &mut token);
         }
 
-        // 4. NavigationCompleted -> history + Cosmetic CSS hiding + safe Userscripts
+        // 4. NavigationCompleted -> async history/session + Cosmetic CSS hiding + cached Userscripts
         {
             let st = Arc::clone(&state);
             let app_c = app.clone();
@@ -872,13 +965,18 @@ pub fn attach_tab_com_hooks(
                 let is_app_shell = current_url.contains("tauri.localhost")
                     || current_url.starts_with("http://localhost:1421");
 
-                if !is_app_shell && !current_url.is_empty() {
-                    if !st.is_incognito && (current_url.starts_with("http://") || current_url.starts_with("https://")) {
-                        let _ = st.db.record_visit(&current_url, &current_title);
-                    }
+                let visit_to_record = if !is_app_shell
+                    && !st.is_incognito
+                    && (current_url.starts_with("http://") || current_url.starts_with("https://"))
+                {
+                    Some((current_url.clone(), current_title.clone()))
+                } else {
+                    None
+                };
 
+                if !is_app_shell && !current_url.is_empty() {
                     // Inject Beyonder Shield Cosmetic CSS
-                    if *st.shield_enabled.read().expect("shield") {
+                    if st.shield_enabled.load(Ordering::Relaxed) {
                         let css_opt = {
                             let allowlist = st.shield_allowlist.read().expect("allowlist");
                             let shield = st.shield.read().expect("shield");
@@ -895,9 +993,10 @@ pub fn attach_tab_com_hooks(
                         }
                     }
 
-                    // Inject matching enabled Userscripts (safe GM_* APIs authenticated with per-session token)
-                    if let (Ok(scripts), Some(wv)) = (st.db.list_userscripts(), &wv_opt) {
-                        for script in scripts.into_iter().filter(|s| s.enabled) {
+                    // Inject matching enabled Userscripts from in-memory cache (zero SQLite when empty)
+                    if let Some(wv) = &wv_opt {
+                        let scripts = st.enabled_userscripts.read().expect("userscripts").clone();
+                        for script in scripts {
                             let parsed = parse_userscript_header(&script.source_code);
                             if url_matches_userscript(&parsed, &current_url) {
                                 let kv = st.db.get_userscript_kv(&script.id).unwrap_or_default();
@@ -926,9 +1025,17 @@ pub fn attach_tab_com_hooks(
                         }
                     }
                 }
-                st.emit_window_state(&app_c, &wid);
-                st.persist_session();
-                st.schedule_debounced_ram_trim(app_c.clone(), wid.clone(), 4);
+
+                let st_bg = Arc::clone(&st);
+                tauri::async_runtime::spawn(async move {
+                    if let Some((u, t)) = visit_to_record {
+                        let _ = st_bg.db.record_visit(&u, &t);
+                    }
+                    st_bg.persist_session();
+                });
+
+                st.emit_window_state_debounced(&app_c, &wid);
+                st.schedule_debounced_ram_trim(app_c.clone(), wid.clone(), 2);
                 Ok(())
             }));
             let _ = core.add_NavigationCompleted(&handler, &mut token);
@@ -953,7 +1060,7 @@ pub fn attach_tab_com_hooks(
                             t.snapshot.can_go_forward = fwd.as_bool();
                         }
                     }
-                    st.emit_window_state(&app_c, &wid);
+                    st.emit_window_state_debounced(&app_c, &wid);
                 }
                 Ok(())
             }));
@@ -977,7 +1084,7 @@ pub fn attach_tab_com_hooks(
                                     t.snapshot.url = uri;
                                 }
                             }
-                            st.emit_window_state(&app_c, &wid);
+                            st.emit_window_state_debounced(&app_c, &wid);
                         }
                     }
                 }
@@ -1004,7 +1111,7 @@ pub fn attach_tab_com_hooks(
                                     t.snapshot.title = title;
                                 }
                             }
-                            st.emit_window_state(&app_c, &wid);
+                            st.emit_window_state_debounced(&app_c, &wid);
                         }
                     }
                 }
@@ -1013,7 +1120,7 @@ pub fn attach_tab_com_hooks(
             let _ = core.add_DocumentTitleChanged(&handler, &mut token);
         }
 
-        // 7. NewWindowRequested -> open cleanly inside BeyondCraft tab
+        // 7. NewWindowRequested -> open HTTP(S) in tab, preserve about:blank/empty OAuth popups
         {
             let st = Arc::clone(&state);
             let app_c = app.clone();
@@ -1024,14 +1131,22 @@ pub fn attach_tab_com_hooks(
                     let mut uri_pw = PWSTR::null();
                     if args.Uri(&mut uri_pw).is_ok() {
                         let uri = take_pwstr(uri_pw);
-                        let _ = args.SetHandled(true);
-                        if uri.starts_with("http://") || uri.starts_with("https://") {
-                            let st_spawn = Arc::clone(&st);
-                            let app_spawn = app_c.clone();
-                            let wid_spawn = wid.clone();
-                            tauri::async_runtime::spawn(async move {
-                                let _ = st_spawn.open_tab(&app_spawn, &wid_spawn, &uri, None, true);
-                            });
+                        match classify_new_window_uri(&uri) {
+                            NewWindowPolicy::OpenInTab => {
+                                let _ = args.SetHandled(true);
+                                let st_spawn = Arc::clone(&st);
+                                let app_spawn = app_c.clone();
+                                let wid_spawn = wid.clone();
+                                tauri::async_runtime::spawn(async move {
+                                    let _ = st_spawn.open_tab(&app_spawn, &wid_spawn, &uri, None, true);
+                                });
+                            }
+                            NewWindowPolicy::AllowNativePopup => {
+                                // Leave unhandled so OAuth window.open("") / about:blank popups keep window.opener
+                            }
+                            NewWindowPolicy::Block => {
+                                let _ = args.SetHandled(true);
+                            }
                         }
                     }
                 }
@@ -1058,7 +1173,7 @@ pub fn attach_tab_com_hooks(
                                     t.snapshot.favicon_url = (!fav.is_empty()).then_some(fav);
                                 }
                             }
-                            st.emit_window_state(&app_c, &wid);
+                            st.emit_window_state_debounced(&app_c, &wid);
                         }
                     }
                 }
@@ -1086,7 +1201,7 @@ pub fn attach_tab_com_hooks(
                                             t.snapshot.is_audible = playing.as_bool();
                                         }
                                     }
-                                    st.emit_window_state(&app_c, &wid);
+                                    st.emit_window_state_debounced(&app_c, &wid);
                                 }
                             }
                         }
@@ -1110,7 +1225,7 @@ pub fn attach_tab_com_hooks(
                                         t.snapshot.is_muted = muted.as_bool();
                                     }
                                 }
-                                st.emit_window_state(&app_c, &wid);
+                                st.emit_window_state_debounced(&app_c, &wid);
                             }
                         }
                     }
@@ -1120,7 +1235,7 @@ pub fn attach_tab_com_hooks(
             }
         }
 
-        // 10. DownloadStarting (ICoreWebView2_4)
+        // 10. DownloadStarting (ICoreWebView2_4) with 500ms throttled async SQLite + live event emission
         if let Ok(core4) = core.cast::<ICoreWebView2_4>() {
             let st = Arc::clone(&state);
             let app_c = app.clone();
@@ -1158,20 +1273,50 @@ pub fn attach_tab_com_hooks(
                             state: "in_progress".to_string(),
                             created_at: created.clone(),
                         };
-                        let _ = st.db.upsert_download(&record);
-                        st.emit_window_state(&app_c, &wid);
+                        let st_init = Arc::clone(&st);
+                        let rec_init = record.clone();
+                        let app_init = app_c.clone();
+                        tauri::async_runtime::spawn(async move {
+                            let _ = st_init.db.upsert_download(&rec_init);
+                            let _ = app_init.emit("beyondcraft://downloads-updated", &rec_init);
+                        });
+                        st.emit_window_state_debounced(&app_c, &wid);
 
                         let st_b = Arc::clone(&st);
+                        let app_b = app_c.clone();
                         let rec_b = record.clone();
+                        let last_progress_emit = Arc::new(Mutex::new(
+                            Instant::now()
+                                .checked_sub(Duration::from_secs(1))
+                                .unwrap_or_else(Instant::now),
+                        ));
                         let mut b_tok = 0i64;
                         let b_handler =
                             BytesReceivedChangedEventHandler::create(Box::new(move |op_opt, _| {
                                 if let Some(d_op) = op_opt {
-                                    let mut rec = rec_b.clone();
-                                    let mut got = 0i64;
-                                    let _ = d_op.BytesReceived(&mut got);
-                                    rec.received_bytes = got;
-                                    let _ = st_b.db.upsert_download(&rec);
+                                    let should_flush = {
+                                        let mut last =
+                                            last_progress_emit.lock().expect("dl throttle");
+                                        if last.elapsed() >= Duration::from_millis(500) {
+                                            *last = Instant::now();
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    };
+                                    if should_flush {
+                                        let mut rec = rec_b.clone();
+                                        let mut got = 0i64;
+                                        let _ = d_op.BytesReceived(&mut got);
+                                        rec.received_bytes = got;
+                                        let st_bg = Arc::clone(&st_b);
+                                        let app_bg = app_b.clone();
+                                        tauri::async_runtime::spawn(async move {
+                                            let _ = st_bg.db.upsert_download(&rec);
+                                            let _ = app_bg
+                                                .emit("beyondcraft://downloads-updated", &rec);
+                                        });
+                                    }
                                 }
                                 Ok(())
                             }));
@@ -1196,8 +1341,15 @@ pub fn attach_tab_com_hooks(
                                     } else {
                                         "in_progress".to_string()
                                     };
-                                    let _ = st_s.db.upsert_download(&rec);
-                                    st_s.emit_window_state(&app_s, &wid_s);
+                                    let st_bg = Arc::clone(&st_s);
+                                    let app_bg = app_s.clone();
+                                    let wid_bg = wid_s.clone();
+                                    tauri::async_runtime::spawn(async move {
+                                        let _ = st_bg.db.upsert_download(&rec);
+                                        let _ = app_bg
+                                            .emit("beyondcraft://downloads-updated", &rec);
+                                        st_bg.emit_window_state_debounced(&app_bg, &wid_bg);
+                                    });
                                 }
                             }
                             Ok(())
@@ -1210,7 +1362,7 @@ pub fn attach_tab_com_hooks(
             let _ = core4.add_DownloadStarting(&handler, &mut token);
         }
 
-        // 11. WebMessageReceived -> Token-authenticated shortcut bridge + origin-verified Userscript KV
+        // 11. WebMessageReceived -> Token-authenticated shortcut bridge + cached Userscript KV
         {
             let st = Arc::clone(&state);
             let app_c = app.clone();
@@ -1253,20 +1405,20 @@ pub fn attach_tab_com_hooks(
                                     .and_then(|m| m.get(&tid).map(|t| t.snapshot.url.clone()))
                                     .unwrap_or_default();
                                 let allowed = st
-                                    .db
-                                    .list_userscripts()
+                                    .enabled_userscripts
+                                    .read()
                                     .ok()
-                                    .and_then(|list| {
-                                        list.into_iter()
-                                            .find(|s| s.id == script_id && s.enabled)
-                                    })
+                                    .and_then(|list| list.iter().find(|s| s.id == script_id).cloned())
                                     .map(|s| {
                                         let parsed = parse_userscript_header(&s.source_code);
                                         url_matches_userscript(&parsed, &current_url)
                                     })
                                     .unwrap_or(false);
                                 if allowed {
-                                    let _ = st.db.set_userscript_kv(&script_id, &key, &value);
+                                    let st_bg = Arc::clone(&st);
+                                    tauri::async_runtime::spawn(async move {
+                                        let _ = st_bg.db.set_userscript_kv(&script_id, &key, &value);
+                                    });
                                 }
                             }
                             BridgeMessage::UserscriptKvDelete { script_id, key } => {
@@ -1277,20 +1429,20 @@ pub fn attach_tab_com_hooks(
                                     .and_then(|m| m.get(&tid).map(|t| t.snapshot.url.clone()))
                                     .unwrap_or_default();
                                 let allowed = st
-                                    .db
-                                    .list_userscripts()
+                                    .enabled_userscripts
+                                    .read()
                                     .ok()
-                                    .and_then(|list| {
-                                        list.into_iter()
-                                            .find(|s| s.id == script_id && s.enabled)
-                                    })
+                                    .and_then(|list| list.iter().find(|s| s.id == script_id).cloned())
                                     .map(|s| {
                                         let parsed = parse_userscript_header(&s.source_code);
                                         url_matches_userscript(&parsed, &current_url)
                                     })
                                     .unwrap_or(false);
                                 if allowed {
-                                    let _ = st.db.delete_userscript_kv(&script_id, &key);
+                                    let st_bg = Arc::clone(&st);
+                                    tauri::async_runtime::spawn(async move {
+                                        let _ = st_bg.db.delete_userscript_kv(&script_id, &key);
+                                    });
                                 }
                             }
                         }
@@ -1336,13 +1488,49 @@ mod tests {
         assert!(top_spec.additional_browser_args.contains("--enable-low-end-device-mode"));
         assert!(top_spec.additional_browser_args.contains("--process-per-site"));
         assert!(top_spec.additional_browser_args.contains("--renderer-process-limit=1"));
-        assert!(top_spec.additional_browser_args.contains("--js-flags=--lite-mode"));
+        assert!(top_spec
+            .additional_browser_args
+            .contains(r#"--js-flags="--lite-mode --max-old-space-size=96""#));
         assert!(top_spec.additional_browser_args.contains("--v8-cache-options=none"));
+        assert!(top_spec.additional_browser_args.contains("--disable-gpu"));
         assert!(top_spec.additional_browser_args.contains("BackForwardCache"));
         assert!(!top_spec.additional_browser_args.contains("--enable-gpu-rasterization"));
 
-        let eco_spec = build_canonical_env_spec_with_eco(&profile_dir, false, true);
-        assert!(eco_spec.additional_browser_args.contains("--disable-gpu"));
+        let balanced = build_canonical_env_spec_for_profile(&profile_dir, false, MemoryProfile::Balanced);
+        assert!(balanced
+            .additional_browser_args
+            .contains(r#"--js-flags="--optimize-for-size --max-old-space-size=192""#));
+        assert!(balanced.additional_browser_args.contains("--force-gpu-mem-available-mb=32"));
+        assert!(!balanced.additional_browser_args.contains("--disable-gpu "));
+
+        let perf = build_canonical_env_spec_for_profile(&profile_dir, false, MemoryProfile::Performance);
+        assert!(perf.additional_browser_args.contains("--renderer-process-limit=4"));
+        assert!(!perf.additional_browser_args.contains("--enable-low-end-device-mode"));
+    }
+
+    #[test]
+    fn new_window_policy_preserves_oauth_blank_popups_and_routes_http_to_tabs() {
+        assert_eq!(
+            classify_new_window_uri("https://github.com/login"),
+            NewWindowPolicy::OpenInTab
+        );
+        assert_eq!(
+            classify_new_window_uri("http://localhost:3000"),
+            NewWindowPolicy::OpenInTab
+        );
+        assert_eq!(classify_new_window_uri(""), NewWindowPolicy::AllowNativePopup);
+        assert_eq!(
+            classify_new_window_uri("about:blank"),
+            NewWindowPolicy::AllowNativePopup
+        );
+        assert_eq!(
+            classify_new_window_uri("javascript:alert(1)"),
+            NewWindowPolicy::Block
+        );
+        assert_eq!(
+            extract_url_host("https://GitHub.com/foo/bar"),
+            Some("github.com".to_string())
+        );
     }
 
     #[test]

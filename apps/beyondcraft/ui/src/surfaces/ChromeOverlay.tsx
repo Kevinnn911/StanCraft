@@ -1,6 +1,6 @@
 // File: apps/beyondcraft/ui/src/surfaces/ChromeOverlay.tsx
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ChevronDown,
   ChevronUp,
@@ -37,9 +37,9 @@ export function ChromeOverlay({ snapshot, api }: ChromeOverlayProps): JSX.Elemen
   const [extensions, setExtensions] = useState<ExtensionManifestSummary[]>([]);
   const [allowlist, setAllowlist] = useState<string[]>([]);
 
-  const closeOverlay = (): void => {
+  const closeOverlay = useCallback((): void => {
     void api.setOverlay(snapshot.window_id, "none");
-  };
+  }, [api, snapshot.window_id]);
 
   useEffect(() => {
     setQuery(snapshot.omnibox_query);
@@ -54,7 +54,7 @@ export function ChromeOverlay({ snapshot, api }: ChromeOverlayProps): JSX.Elemen
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  });
+  }, [closeOverlay]);
 
   useEffect(() => {
     if (snapshot.overlay === "omnibox") {
@@ -389,7 +389,16 @@ export function ChromeOverlay({ snapshot, api }: ChromeOverlayProps): JSX.Elemen
               <Cpu className="h-4 w-4 text-sc-fg" />
               <span className="text-xs font-semibold">Live Memory & Hibernation</span>
             </div>
-            <Badge tone="ok">{formatRam(snapshot.memory.total_memory_bytes)}</Badge>
+            <div className="flex items-center gap-1.5">
+              <Badge tone="neutral">
+                {snapshot.memory_profile === "ultra_lite"
+                  ? "Ultra-Lite"
+                  : snapshot.memory_profile === "balanced"
+                    ? "Balanced"
+                    : "Performance"}
+              </Badge>
+              <Badge tone="ok">{formatRam(snapshot.memory.total_memory_bytes)}</Badge>
+            </div>
           </div>
 
           <div className="grid grid-cols-2 gap-2 font-mono text-2xs">

@@ -3,6 +3,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { NewTabPage } from "../pages/NewTabPage";
+import { DownloadsPage } from "../pages/DownloadsPage";
 import { ExtensionsPage } from "../pages/ExtensionsPage";
 import { PerformancePage } from "../pages/PerformancePage";
 import { SettingsPage } from "../pages/SettingsPage";
@@ -83,15 +84,17 @@ const snapshot: BrowserWindowSnapshot = {
     estimated_saved_bytes: 95 * 1024 * 1024,
   },
   default_search_engine: "google",
-  hibernation_timeout_secs: 60,
+  hibernation_timeout_secs: 30,
   google_suggest_enabled: true,
-  eco_mode: false,
+  memory_profile: "ultra_lite",
+  eco_mode: true,
 };
 
 function makeApi(): BeyondCraftApi {
   return {
     getWindowSnapshot: vi.fn().mockResolvedValue(snapshot),
     onStateUpdated: vi.fn().mockResolvedValue(() => {}),
+    onDownloadsUpdated: vi.fn().mockResolvedValue(() => {}),
     openTab: vi.fn().mockResolvedValue("tab-9"),
     activateTab: vi.fn().mockResolvedValue(undefined),
     closeTab: vi.fn().mockResolvedValue(undefined),
@@ -209,12 +212,48 @@ describe("BeyondCraft Internal Pages", () => {
     expect(screen.getByRole("button", { name: /Save Userscript/i })).toBeInTheDocument();
   });
 
-  it("PerformancePage triggers hibernateAllIdleTabs", () => {
+  it("PerformancePage triggers hibernateAllIdleTabs and switches Memory Profile", () => {
     const api = makeApi();
     render(<PerformancePage snapshot={snapshot} api={api} />);
 
     fireEvent.click(screen.getByRole("button", { name: /Hibernate All Idle Tabs/i }));
     expect(api.hibernateAllIdleTabs).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: /Balanced/i }));
+    expect(api.updateBrowserSettings).toHaveBeenCalledWith({
+      windowId: "win-1",
+      memoryProfile: "balanced",
+    });
+  });
+
+  it("DownloadsPage refreshes live when beyondcraft://downloads-updated fires", async () => {
+    const listenerRef: { current: (() => void) | null } = { current: null };
+    const api = makeApi();
+    api.onDownloadsUpdated = vi.fn().mockImplementation(async (cb: () => void) => {
+      listenerRef.current = cb;
+      return () => {};
+    });
+    api.listDownloads = vi
+      .fn()
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([
+        {
+          id: "dl-9",
+          filename: "beyondcraft-release.zip",
+          url: "https://example.com/beyondcraft-release.zip",
+          save_path: "C:\\Downloads\\beyondcraft-release.zip",
+          total_bytes: 2 * 1024 * 1024,
+          received_bytes: 2 * 1024 * 1024,
+          state: "completed",
+          created_at: "2026-12-23T00:00:00Z",
+        },
+      ]);
+
+    render(<DownloadsPage api={api} />);
+    expect(await screen.findByText(/No downloads recorded yet/i)).toBeInTheDocument();
+
+    listenerRef.current?.();
+    expect(await screen.findByText("beyondcraft-release.zip")).toBeInTheDocument();
   });
 
   it("SettingsPage shows detected browser importer and search engine selector", async () => {

@@ -89,23 +89,33 @@ pub fn run() {
         .setup(move |app| {
             let handle = app.handle().clone();
 
-            // Determine initial tabs (validated CLI args > saved session > beyondcraft://newtab)
-            let start_urls = if !initial_urls.is_empty() {
-                initial_urls
+            // Determine initial tabs (validated CLI args > saved session with full metadata > beyondcraft://newtab)
+            let first_wid = if !initial_urls.is_empty() {
+                state_for_setup
+                    .create_browser_window(&handle, initial_urls)
+                    .map_err(std::io::Error::other)?
             } else if !is_incognito {
-                let saved = state_for_setup.db.load_session_tabs().unwrap_or_default();
+                let saved: Vec<_> = state_for_setup
+                    .db
+                    .load_session_tabs()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .take(12)
+                    .collect();
                 if saved.is_empty() {
-                    vec!["beyondcraft://newtab".to_string()]
+                    state_for_setup
+                        .create_browser_window(&handle, vec!["beyondcraft://newtab".to_string()])
+                        .map_err(std::io::Error::other)?
                 } else {
-                    saved.into_iter().map(|t| t.url).take(12).collect()
+                    state_for_setup
+                        .create_browser_window_from_saved(&handle, saved)
+                        .map_err(std::io::Error::other)?
                 }
             } else {
-                vec!["beyondcraft://newtab".to_string()]
+                state_for_setup
+                    .create_browser_window(&handle, vec!["beyondcraft://newtab".to_string()])
+                    .map_err(std::io::Error::other)?
             };
-
-            let first_wid = state_for_setup
-                .create_browser_window(&handle, start_urls)
-                .map_err(std::io::Error::other)?;
 
             // Load enabled persisted MV3 extensions into WebView2 profile (skip Incognito & disabled IDs)
             if !is_incognito {
@@ -169,8 +179,8 @@ pub fn run() {
             let app_hib = handle.clone();
             let init_wid = first_wid.clone();
             tauri::async_runtime::spawn(async move {
-                // Trim cold startup pages 3s after boot so idle RAM immediately settles well below 100 MB
-                tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                // Trim cold startup pages 2s after boot so idle RAM immediately settles well below 100 MB
+                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
                 let _ = crate::hibernation::purge_process_tree_working_set();
                 st_hib.emit_window_state(&app_hib, &init_wid);
 

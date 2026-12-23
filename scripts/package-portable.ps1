@@ -1,6 +1,10 @@
 # File: scripts/package-portable.ps1
 # Builds optimized portable Windows x64 binaries for StanCraft Launcher and BeyondCraft Browser.
 
+param(
+    [switch]$StopRunning
+)
+
 $ErrorActionPreference = "Stop"
 
 $Root = Split-Path -Parent $PSScriptRoot
@@ -34,6 +38,18 @@ Write-Host "[StanCraft] 3/3 Assembling portable distribution in dist\..."
 $DistDir = Join-Path $Root "dist"
 New-Item -ItemType Directory -Force -Path $DistDir | Out-Null
 
+$RunningProcs = Get-Process -Name "stancraft", "beyondcraft" -ErrorAction SilentlyContinue
+if ($RunningProcs) {
+    if ($StopRunning) {
+        Write-Host "[StanCraft] Stopping running StanCraft/BeyondCraft processes before copying artifacts..."
+        $RunningProcs | Stop-Process -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Milliseconds 600
+    } else {
+        $Names = ($RunningProcs | Select-Object -ExpandProperty ProcessName -Unique) -join ", "
+        throw "Cannot overwrite dist\ while running: $Names. Close them or re-run with -StopRunning."
+    }
+}
+
 $ReleaseDir = Join-Path $Root "target\release"
 $Artifacts = @("stancraft.exe", "beyondcraft.exe", "WebView2Loader.dll")
 
@@ -65,7 +81,9 @@ Files in this portable directory:
 - WebView2Loader.dll  : Required WebView2 loader library for GNU-compiled binaries
 
 Portable data directory:
-- Stored automatically in ..\.stancraft\ (toggleable to %LOCALAPPDATA%\StanCraft inside StanCraft Settings).
+- Inside this workspace: stored in ..\.stancraft\ (beside Craft Anything\).
+- When copied standalone elsewhere: stored in .\.stancraft\ beside the executables.
+- Toggleable anytime to %LOCALAPPDATA%\StanCraft inside StanCraft Settings.
 - Launch BeyondCraft profiles via CLI: beyondcraft.exe --profile work
 - Launch BeyondCraft Incognito via CLI: beyondcraft.exe --incognito
 

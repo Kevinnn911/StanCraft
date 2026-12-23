@@ -1,9 +1,9 @@
 // File: apps/beyondcraft/ui/src/pages/PerformancePage.tsx
 
 import { Cpu, Moon, X } from "lucide-react";
-import { Badge, Button, Card, Toggle } from "@stancraft/ui";
+import { Badge, Button, Card } from "@stancraft/ui";
 import { formatRam, type BeyondCraftApi } from "../lib/tauri";
-import type { BrowserWindowSnapshot } from "../types/browser";
+import type { BrowserWindowSnapshot, MemoryProfile } from "../types/browser";
 
 const TIMEOUT_OPTIONS = [
   { secs: 30, label: "30s (Ultra)" },
@@ -12,6 +12,32 @@ const TIMEOUT_OPTIONS = [
   { secs: 120, label: "2 min" },
   { secs: 300, label: "5 min" },
   { secs: 0, label: "Never" },
+];
+
+const MEMORY_PROFILES: {
+  id: MemoryProfile;
+  title: string;
+  subtitle: string;
+  details: string;
+}[] = [
+  {
+    id: "ultra_lite",
+    title: "Ultra-Lite (Default)",
+    subtitle: "Lowest RAM (<80 MB)",
+    details: "V8 96 MB heap cap + lite-mode, Eco GPU off, 1 renderer process, 30s auto-sleep.",
+  },
+  {
+    id: "balanced",
+    title: "Balanced",
+    subtitle: "Smooth GPU + Low RAM",
+    details: "Hardware GPU (32 MB pool), V8 192 MB optimize-for-size, up to 2 renderers, 60s sleep.",
+  },
+  {
+    id: "performance",
+    title: "Performance",
+    subtitle: "Full WebGL & 4K Video",
+    details: "Full GPU acceleration, standard V8 JIT, up to 4 renderers, 5 min sleep.",
+  },
 ];
 
 export function PerformancePage({
@@ -107,23 +133,46 @@ export function PerformancePage({
             </div>
           </div>
 
-          <div className="mt-4 flex items-center justify-between border-t border-sc-border pt-3">
-            <div>
-              <div className="text-xs font-semibold">Ultra-Lean Eco Mode (Default ON — Sub-100 MB Profile)</div>
+          <div className="mt-4 border-t border-sc-border pt-3">
+            <div className="mb-2.5">
+              <div className="text-xs font-semibold">Engine Memory Profile (restart to apply Chromium flags)</div>
               <div className="text-2xs text-sc-fg-muted">
-                Disables heavy GPU tile pools (--disable-gpu) alongside V8 --lite-mode and auto working-set trim. Turn off if you need hardware WebGL/4K acceleration (restart to apply).
+                Choose the RAM vs GPU acceleration balance for WebView2 renderer and V8 heap limits.
               </div>
             </div>
-            <Toggle
-              checked={snapshot.eco_mode}
-              onChange={(val) =>
-                void api.updateBrowserSettings({
-                  windowId: snapshot.window_id,
-                  ecoMode: val,
-                })
-              }
-              label="Ultra-Lean Eco Mode"
-            />
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              {MEMORY_PROFILES.map((profile) => {
+                const selected = snapshot.memory_profile === profile.id;
+                return (
+                  <button
+                    key={profile.id}
+                    type="button"
+                    onClick={() =>
+                      void api.updateBrowserSettings({
+                        windowId: snapshot.window_id,
+                        memoryProfile: profile.id,
+                      })
+                    }
+                    className={`rounded border p-3 text-left transition-colors ${
+                      selected
+                        ? "border-sc-accent-bg bg-sc-active text-sc-fg"
+                        : "border-sc-border bg-sc-bg text-sc-fg-secondary hover:border-sc-border-strong"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-sc-fg">{profile.title}</span>
+                      {selected ? <Badge tone="ok">Active</Badge> : null}
+                    </div>
+                    <div className="mt-0.5 font-mono text-2xs text-sc-fg-muted">
+                      {profile.subtitle}
+                    </div>
+                    <div className="mt-1.5 text-2xs leading-relaxed text-sc-fg-muted">
+                      {profile.details}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </Card>
 

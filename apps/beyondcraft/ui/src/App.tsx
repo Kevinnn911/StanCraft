@@ -91,6 +91,7 @@ export function App({ api = browserApi }: { api?: BeyondCraftApi }): JSX.Element
     void refreshAll();
     let active = true;
     let unlisten: (() => void) | null = null;
+    let unlistenDownloads: (() => void) | null = null;
     void api
       .onStateUpdated((next) => {
         if (!active) {
@@ -104,6 +105,27 @@ export function App({ api = browserApi }: { api?: BeyondCraftApi }): JSX.Element
         unlisten = fn;
       })
       .catch(() => {});
+
+    if (loc.route === "chrome-sidebar") {
+      void api
+        .onDownloadsUpdated(() => {
+          if (!active) {
+            return;
+          }
+          void api
+            .listDownloads()
+            .then((rows) => {
+              if (active) {
+                setDownloads(rows);
+              }
+            })
+            .catch(() => {});
+        })
+        .then((fn) => {
+          unlistenDownloads = fn;
+        })
+        .catch(() => {});
+    }
 
     const shouldPoll = loc.route === "chrome-top" || loc.route === "performance";
     const interval = shouldPoll
@@ -121,6 +143,7 @@ export function App({ api = browserApi }: { api?: BeyondCraftApi }): JSX.Element
     return () => {
       active = false;
       unlisten?.();
+      unlistenDownloads?.();
       if (interval !== null) {
         window.clearInterval(interval);
       }
