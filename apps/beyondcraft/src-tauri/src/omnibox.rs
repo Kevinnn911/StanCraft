@@ -1,0 +1,244 @@
+// File: apps/beyondcraft/src-tauri/src/omnibox.rs
+
+use serde::{Deserialize, Serialize};
+use stancraft_core::error::{CoreError, CoreResult};
+use url::Url;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum OmniboxAction {
+    Navigate { url: String },
+    Search { engine: String, query: String, url: String },
+    InternalPage { page: String, url: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OmniboxSuggestion {
+    pub kind: String,
+    pub label: String,
+    pub url: String,
+    pub detail: String,
+}
+
+fn encode_query(q: &str) -> String {
+    url::form_urlencoded::byte_serialize(q.as_bytes()).collect()
+}
+
+pub fn build_search_url(engine: &str, query: &str) -> (String, String) {
+    let encoded = encode_query(query);
+    match engine.to_ascii_lowercase().as_str() {
+        "youtube" | "yt" => (
+            "youtube".to_string(),
+            format!("https://www.youtube.com/results?search_query={encoded}"),
+        ),
+        "github" | "gh" => (
+            "github".to_string(),
+            format!("https://github.com/search?q={encoded}"),
+        ),
+        "wikipedia" | "w" => (
+            "wikipedia".to_string(),
+            format!("https://en.wikipedia.org/w/index.php?search={encoded}"),
+        ),
+        "duckduckgo" | "ddg" => (
+            "duckduckgo".to_string(),
+            format!("https://duckduckgo.com/?q={encoded}"),
+        ),
+        "bing" => (
+            "bing".to_string(),
+            format!("https://www.bing.com/search?q={encoded}"),
+        ),
+        "brave" => (
+            "brave".to_string(),
+            format!("https://search.brave.com/search?q={encoded}"),
+        ),
+        _ => (
+            "google".to_string(),
+            format!("https://www.google.com/search?q={encoded}"),
+        ),
+    }
+}
+
+fn looks_like_host_or_url(input: &str) -> bool {
+    if input.contains(char::is_whitespace) {
+        return false;
+    }
+    if input.starts_with("localhost")
+        || input.starts_with("127.0.0.1")
+        || input.starts_with("[::1]")
+    {
+        return true;
+    }
+    let host_part = input.split('/').next().unwrap_or(input);
+    let host_only = host_part.split(':').next().unwrap_or(host_part);
+    if host_only.contains('.') {
+        let parts: Vec<&str> = host_only.split('.').collect();
+        if parts.len() >= 2
+            && parts.iter().all(|p| {
+                !p.is_empty() && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+            })
+        {
+            let tld = parts.last().copied().unwrap_or("");
+            return tld.len() >= 2;
+        }
+    }
+    false
+}
+
+pub fn classify_input(raw_input: &str, default_engine: &str) -> CoreResult<OmniboxAction> {
+    let trimmed = raw_input.trim();
+    if trimmed.is_empty() {
+        return Ok(OmniboxAction::InternalPage {
+            page: "newtab".to_string(),
+            url: "beyondcraft://newtab".to_string(),
+        });
+    }
+
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("javascript:")
+        || lower.starts_with("vbscript:")
+        || lower.starts_with("data:text/html")
+    {
+        return Err(CoreError::SecurityViolation(
+            "Navigation to executable script schemes from the omnibox is blocked.".to_string(),
+        ));
+    }
+
+    if let Some(rest) = lower.strip_prefix("beyondcraft://") {
+        let page = rest.trim_matches('/').split('/').next().unwrap_or("newtab");
+        let page = if page.is_empty() { "newtab" } else { page };
+        return Ok(OmniboxAction::InternalPage {
+            page: page.to_string(),
+            url: format!("beyondcraft://{page}"),
+        });
+    }
+
+    // Search bangs (!g, !yt, !gh, !w, !ddg)
+    if let Some(rest) = trimmed.strip_prefix('!') {
+        let mut split = rest.splitn(2, char::is_whitespace);
+        let bang = split.next().unwrap_or("").to_ascii_lowercase();
+        let query = split.next().unwrap_or("").trim();
+        if !query.is_empty() && matches!(bang.as_str(), "g" | "yt" | "gh" | "w" | "ddg") {
+            let (engine, url) = build_search_url(&bang, query);
+            return Ok(OmniboxAction::Search {
+                engine,
+                query: query.to_string(),
+                url,
+            });
+        }
+    }
+
+    if lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("file://")
+    {
+        let parsed = Url::parse(trimmed)
+            .map_err(|e| CoreError::InvalidInput(format!("Invalid URL: {e}")))?;
+        return Ok(OmniboxAction::Navigate {
+            url: parsed.to_string(),
+        });
+    }
+
+    if looks_like_host_or_url(trimmed) {
+        let scheme = if lower.starts_with("localhost")
+            || lower.starts_with("127.")
+            || lower.starts_with("[::1]")
+            || lower.starts_with("192.168.")
+            || lower.starts_with("10.")
+        {
+            "http"
+        } else {
+            "https"
+        };
+        let candidate = format!("{scheme}://{trimmed}");
+        if Url::parse(&candidate).is_ok() {
+            return Ok(OmniboxAction::Navigate { url: candidate });
+        }
+    }
+
+    let (engine, url) = build_search_url(default_engine, trimmed);
+    Ok(OmniboxAction::Search {
+        engine,
+        query: trimmed.to_string(),
+        url,
+    })
+}
+
+pub async fn fetch_google_suggestions(query: &str) -> Vec<String> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() || trimmed.len() > 200 {
+        return Vec::new();
+    }
+    let encoded = encode_query(trimmed);
+    let url = format!(
+        "https://suggestqueries.google.com/complete/search?client=chrome&q={encoded}"
+    );
+    let Ok(client) = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_millis(1200))
+        .build()
+    else {
+        return Vec::new();
+    };
+    let Ok(resp) = client.get(&url).send().await else {
+        return Vec::new();
+    };
+    let Ok(json) = resp.json::<serde_json::Value>().await else {
+        return Vec::new();
+    };
+    json.get(1)
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| item.as_str().map(ToOwned::to_owned))
+                .take(6)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use stancraft_core::error::CoreError;
+
+    #[test]
+    fn omnibox_classifies_urls_localhost_ipv6_internal_pages_bangs_and_blocks_unsafe_schemes() {
+        assert_eq!(
+            classify_input("localhost:3000/api", "google").expect("localhost"),
+            OmniboxAction::Navigate {
+                url: "http://localhost:3000/api".to_string()
+            }
+        );
+        assert_eq!(
+            classify_input("[::1]:8080", "google").expect("ipv6"),
+            OmniboxAction::Navigate {
+                url: "http://[::1]:8080".to_string()
+            }
+        );
+        assert_eq!(
+            classify_input("github.com/rust-lang", "google").expect("domain"),
+            OmniboxAction::Navigate {
+                url: "https://github.com/rust-lang".to_string()
+            }
+        );
+        assert_eq!(
+            classify_input("beyondcraft://settings", "google").expect("internal"),
+            OmniboxAction::InternalPage {
+                page: "settings".to_string(),
+                url: "beyondcraft://settings".to_string()
+            }
+        );
+
+        let yt = classify_input("!yt rust tauri", "google").expect("yt bang");
+        assert!(matches!(yt, OmniboxAction::Search { ref engine, .. } if engine == "youtube"));
+
+        let gh = classify_input("!gh storytold/craft-anything", "google").expect("gh bang");
+        assert!(matches!(gh, OmniboxAction::Search { ref engine, .. } if engine == "github"));
+
+        let q = classify_input("fast rust web browser", "google").expect("query");
+        assert!(
+            matches!(q, OmniboxAction::Search { ref engine, ref url, .. } if engine == "google" && url.starts_with("https://www.google.com/search?q="))
+        );
+
+        let js_err =
+            classify_input("javascript:alert(1)", "google").expect_err("must block js scheme");
+        assert!(matches!(js_err, CoreError::SecurityViolation(_)));
+    }
+}
