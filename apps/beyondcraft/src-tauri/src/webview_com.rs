@@ -16,8 +16,9 @@ pub const CLEAN_CHROMIUM_USER_AGENT: &str =
 
 /// Default zero-compromise profile: 100% full Chrome V8 JIT (Sparkplug + Maglev + TurboFan),
 /// full V8 bytecode cache, full multi-threaded hardware GPU compositing & video decode,
-/// while stripping 20+ Edge/Chromium telemetry, sync, prerender, and bloat subsystems.
-pub const TURBO_LITE_ADDITIONAL_ARGS: &str = "--process-per-site --v8-cache-options=code --disable-crash-reporter --disable-breakpad --disable-background-networking --disable-component-update --disable-domain-reliability --disable-sync --no-pings --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,msEdgeSidebarV2,OptimizationHints,Translate,MediaRouter,CalculateNativeWinOcclusion,Prerender2,BackForwardCache,AutofillServerCommunication,HeavyAdPrivacyMitigations,InterestFeedContentSuggestions,LensStandalone,MetricsReporting,PasswordLeakDetection,PreloadMediaEngagementData,PrivacySandboxAdsAPIsOverride,SparseProfileCache,SubresourceWebBundles";
+/// single-renderer reuse (eliminating duplicate ChromeTop renderer), lean shader/disk caches,
+/// and stripping 20+ Edge/Chromium telemetry, sync, prerender, and bloat subsystems.
+pub const TURBO_LITE_ADDITIONAL_ARGS: &str = "--process-per-site --renderer-process-limit=1 --v8-cache-options=code --disk-cache-size=67108864 --media-cache-size=33554432 --disable-site-isolation-trials --enable-aggressive-domstorage-flushing --disable-gpu-shader-disk-cache --gpu-program-cache-size-kb=1024 --disable-crash-reporter --disable-breakpad --disable-background-networking --disable-component-update --disable-domain-reliability --disable-sync --no-pings --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,msEdgeSidebarV2,OptimizationHints,Translate,MediaRouter,CalculateNativeWinOcclusion,Prerender2,BackForwardCache,AutofillServerCommunication,HeavyAdPrivacyMitigations,InterestFeedContentSuggestions,LensStandalone,MetricsReporting,PasswordLeakDetection,PreloadMediaEngagementData,PrivacySandboxAdsAPIsOverride,SparseProfileCache,SubresourceWebBundles";
 
 pub const ULTRA_LITE_ADDITIONAL_ARGS: &str = r#"--enable-low-end-device-mode --force-gpu-mem-available-mb=16 --num-raster-threads=1 --process-per-site --renderer-process-limit=1 --js-flags="--lite-mode --max-old-space-size=64 --max-semi-space-size=2" --v8-cache-options=none --disk-cache-size=33554432 --media-cache-size=16777216 --disable-site-isolation-trials --enable-aggressive-domstorage-flushing --disable-gpu-shader-disk-cache --gpu-program-cache-size-kb=1024 --disable-crash-reporter --disable-breakpad --disable-background-networking --disable-component-update --disable-domain-reliability --disable-sync --no-pings --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,msEdgeSidebarV2,OptimizationHints,Translate,MediaRouter,CalculateNativeWinOcclusion,Prerender2,BackForwardCache,AutofillServerCommunication,HeavyAdPrivacyMitigations,InterestFeedContentSuggestions,LensStandalone,MetricsReporting,PasswordLeakDetection,PreloadMediaEngagementData,PrivacySandboxAdsAPIsOverride,SparseProfileCache,SubresourceWebBundles"#;
 
@@ -1103,7 +1104,7 @@ pub fn attach_tab_com_hooks(
                 });
 
                 st.emit_window_state_debounced(&app_c, &wid);
-                st.schedule_ram_governor_pass(app_c.clone(), wid.clone(), 450);
+                st.schedule_post_load_release(app_c.clone(), wid.clone(), 2500);
                 Ok(())
             }));
             let _ = core.add_NavigationCompleted(&handler, &mut token);
@@ -1553,8 +1554,9 @@ mod tests {
         assert_eq!(top_spec.data_directory, profile_dir.join("webview2"));
         assert!(top_spec.user_agent.contains("Chrome/"));
         assert!(!top_spec.user_agent.contains("Edg/"));
-        // Default TurboLite profile: 100% Chrome V8 JIT + GPU speed, zero bloat/telemetry
+        // Default TurboLite profile: 100% Chrome V8 JIT + GPU speed, single-renderer reuse, zero bloat
         assert!(top_spec.additional_browser_args.contains("--process-per-site"));
+        assert!(top_spec.additional_browser_args.contains("--renderer-process-limit=1"));
         assert!(top_spec.additional_browser_args.contains("--v8-cache-options=code"));
         assert!(top_spec.additional_browser_args.contains("BackForwardCache"));
         assert!(!top_spec.additional_browser_args.contains("--lite-mode"));

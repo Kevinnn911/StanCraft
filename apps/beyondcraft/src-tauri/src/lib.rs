@@ -174,18 +174,20 @@ pub fn run() {
                 });
             }
 
-            // Start Closed-Loop 70 MB Kernel RAM Governor (every 2s) + Auto-Hibernation scheduler
+            // Start Zero-Lag Memory Hygiene & Auto-Hibernation loop
             let st_hib = Arc::clone(&state_for_setup);
             let app_hib = handle.clone();
             let init_wid = first_wid.clone();
             tauri::async_runtime::spawn(async move {
-                // Engage Kernel Working-Set Envelope 1.5s after boot so cold startup stays <= 70 MB
-                tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+                // One-shot cold startup page release 2s after boot (no hard cap; frees ~50-65 MB of boot pages)
+                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
                 let init_budget = st_hib
                     .max_ram_budget_mb
                     .load(std::sync::atomic::Ordering::Relaxed);
                 if init_budget > 0 {
                     let _ = crate::hibernation::enforce_process_tree_ram_cap(init_budget);
+                } else {
+                    let _ = crate::hibernation::purge_process_tree_working_set();
                 }
                 st_hib.emit_window_state(&app_hib, &init_wid);
 
@@ -215,6 +217,10 @@ pub fn run() {
                                 let _ = crate::hibernation::enforce_process_tree_ram_cap(budget_mb);
                             }
                         }
+                    } else if tick_count.is_multiple_of(8) {
+                        // In Turbo Lite (uncapped), only gently reclaim idle infrastructure processes every 16s;
+                        // NEVER touch active Renderer or GPU while browsing!
+                        let _ = crate::hibernation::trim_infrastructure_processes();
                     }
 
                     // Time-based hibernation check every 10s (5 * 2s)

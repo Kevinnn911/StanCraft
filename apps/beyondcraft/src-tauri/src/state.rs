@@ -3,8 +3,8 @@
 use crate::adblock::{ShieldEngine, ShieldStats};
 use crate::hibernation::{
     collect_browser_memory_snapshot, enforce_process_tree_ram_cap, purge_process_tree_working_set,
-    select_hibernation_candidates, set_process_tree_efficiency_mode, BrowserMemorySnapshot,
-    HibernationCandidateInput,
+    select_hibernation_candidates, set_process_tree_efficiency_mode, trim_infrastructure_processes,
+    BrowserMemorySnapshot, HibernationCandidateInput,
 };
 use crate::layout::{compute_window_layout, LayoutMode, SidebarDrawer, WindowLayoutConfig};
 use crate::storage::{BrowserDb, SavedTabRecord, UserscriptRecord, WorkspaceRecord};
@@ -318,8 +318,10 @@ impl BrowserState {
         }
     }
 
-    /// Runs a generation-counted Windows NT Kernel Hard Working-Set Governor pass after `delay_ms`.
-    /// Preserves hot scrolling/rendering pages while clamping cold pages strictly <= `max_ram_budget_mb`.
+    /// Runs a generation-counted pass after `delay_ms`:
+    /// - If the user enabled a hard RAM cap (`max_ram_budget_mb > 0`), enforces the kernel WS cap.
+    /// - In default Turbo Lite (`max_ram_budget_mb == 0`), trims ONLY non-renderer infrastructure
+    ///   processes so active JS & GPU run 100% unthrottled.
     pub fn schedule_ram_governor_pass(
         self: &Arc<Self>,
         app: AppHandle,
@@ -341,8 +343,36 @@ impl BrowserState {
                     let _ = st.run_auto_hibernation(&app, true);
                     let _ = enforce_process_tree_ram_cap(budget);
                 }
-                st.emit_window_state_debounced(&app, &window_id);
+            } else {
+                let _ = trim_infrastructure_processes();
             }
+            st.emit_window_state_debounced(&app, &window_id);
+        });
+    }
+
+    /// One-shot post-load cold-page release after `NavigationCompleted`:
+    /// Releases one-time HTML/CSS/parser startup pages to Windows Standby RAM (NO hard cap imposed,
+    /// so active tabs can freely expand for smooth scrolling/video at 100% Chrome speed!).
+    pub fn schedule_post_load_release(
+        self: &Arc<Self>,
+        app: AppHandle,
+        window_id: String,
+        delay_ms: u64,
+    ) {
+        let gen = self.trim_generation.fetch_add(1, Ordering::AcqRel) + 1;
+        let st = Arc::clone(self);
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
+            if st.trim_generation.load(Ordering::Acquire) != gen {
+                return;
+            }
+            let budget = st.max_ram_budget_mb.load(Ordering::Relaxed);
+            if budget > 0 {
+                let _ = enforce_process_tree_ram_cap(budget);
+            } else {
+                let _ = purge_process_tree_working_set();
+            }
+            st.emit_window_state_debounced(&app, &window_id);
         });
     }
 
