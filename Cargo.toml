@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/stancraft-core",
+    "apps/stancraft/src-tauri",
 ]
 
 [workspace.package]
@@ -21,3 +22,6 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 sysinfo = "0.33"
 chrono = { version = "0.4", features = ["serde"] }
 tempfile = "3"
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-build = { version = "2", features = [] }
+stancraft-core = { path = "crates/stancraft-core" }
