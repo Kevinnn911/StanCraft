@@ -144,7 +144,7 @@ pub fn navigate_omnibox(
                     .strip_prefix("beyondcraft://")
                     .unwrap_or("newtab");
                 let page = validate_internal_page(raw_page).map_err(|e| e.to_string())?;
-                let origin = if cfg!(debug_assertions) {
+                let origin = if cfg!(dev) {
                     "http://localhost:1421"
                 } else {
                     "http://tauri.localhost"

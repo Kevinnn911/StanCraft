@@ -34,5 +34,8 @@ windows = { version = "0.62.2", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+[features]
+custom-protocol = ["tauri/custom-protocol"]
+
 [dev-dependencies]
 tempfile.workspace = true

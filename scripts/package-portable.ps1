@@ -24,10 +24,10 @@ Write-Host "[StanCraft] 1/3 Building frontend production bundles..."
 npm run build
 if ($LASTEXITCODE -ne 0) { throw "Frontend build failed" }
 
-Write-Host "[StanCraft] 2/3 Building stripped Rust release binaries..."
-cargo build --release -p stancraft
+Write-Host "[StanCraft] 2/3 Building stripped Rust release binaries (embedded custom-protocol UI)..."
+cargo build --release -p stancraft --features custom-protocol
 if ($LASTEXITCODE -ne 0) { throw "Cargo release build failed for stancraft" }
-cargo build --release -p beyondcraft
+cargo build --release -p beyondcraft --features custom-protocol
 if ($LASTEXITCODE -ne 0) { throw "Cargo release build failed for beyondcraft" }
 
 Write-Host "[StanCraft] 3/3 Assembling portable distribution in dist\..."
