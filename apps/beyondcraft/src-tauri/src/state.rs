@@ -10,8 +10,7 @@ use crate::storage::{BrowserDb, SavedTabRecord, WorkspaceRecord};
 use crate::webview_com::{
     attach_tab_com_hooks, build_canonical_env_spec_with_eco, configure_webview_builder,
     raise_overlay_webview, resume_tab_webview, set_memory_usage_target_level,
-    set_muted_for_webview, set_webview_visible, set_zoom_for_webview, suspend_tab_webview,
-    WebViewEnvSpec,
+    set_muted_for_webview, set_webview_visible, set_zoom_for_webview, WebViewEnvSpec,
 };
 use serde::{Deserialize, Serialize};
 use stancraft_core::config::{load_config, SuiteConfig};
@@ -425,7 +424,8 @@ impl BrowserState {
                 resume_tab_webview(&wv, true);
             }
         } else if let Some(side_wv) = app.get_webview(&side_label) {
-            suspend_tab_webview(&side_wv);
+            // Destroy hidden sidebar webview cleanly (0 MB RAM + prevents suspended WebView2 blocking WM_CLOSE)
+            let _ = side_wv.close();
         }
 
         // 3. Tabs (active & split stay NORMAL; background tabs immediately switch to LOW memory target)
@@ -488,7 +488,8 @@ impl BrowserState {
                 }
             }
         } else if let Some(ov_wv) = app.get_webview(&ov_label) {
-            suspend_tab_webview(&ov_wv);
+            // Destroy closed overlay webview cleanly (0 MB RAM + prevents suspended WebView2 blocking WM_CLOSE)
+            let _ = ov_wv.close();
         }
     }
 
@@ -584,14 +585,32 @@ impl BrowserState {
             }
             WindowEvent::CloseRequested { .. } => {
                 state_ref.persist_session();
-                if let Ok(mut wins) = state_ref.windows.lock() {
-                    if let Some(removed) = wins.remove(&wid_ref) {
-                        if let Ok(mut tabs) = state_ref.tabs.lock() {
-                            for tid in removed.tab_order {
-                                tabs.remove(&tid);
-                            }
+                let (tab_ids, is_last) = {
+                    let mut wins = state_ref.windows.lock().expect("windows");
+                    let removed = wins.remove(&wid_ref);
+                    let tids = removed.map(|r| r.tab_order).unwrap_or_default();
+                    if let Ok(mut tabs) = state_ref.tabs.lock() {
+                        for tid in &tids {
+                            tabs.remove(tid);
                         }
                     }
+                    (tids, wins.is_empty())
+                };
+                for label in [
+                    format!("{wid_ref}-overlay"),
+                    format!("{wid_ref}-sidebar"),
+                ] {
+                    if let Some(wv) = app_ref.get_webview(&label) {
+                        let _ = wv.close();
+                    }
+                }
+                for tid in tab_ids {
+                    if let Some(wv) = app_ref.get_webview(&tid) {
+                        let _ = wv.close();
+                    }
+                }
+                if is_last {
+                    app_ref.exit(0);
                 }
             }
             _ => {}
@@ -615,6 +634,44 @@ impl BrowserState {
         self.sync_window_layout(app, &wid);
         self.emit_window_state(app, &wid);
         Ok(wid)
+    }
+
+    /// Closes a browser window safely on the main thread, persisting session state,
+    /// closing all child webviews cleanly, destroying the window, and exiting the app if it was the last window.
+    pub fn close_browser_window(&self, app: &AppHandle, window_id: &str) {
+        self.persist_session();
+        let (tab_ids, is_last) = {
+            let mut wins = self.windows.lock().expect("windows");
+            let removed = wins.remove(window_id);
+            let tids = removed.map(|r| r.tab_order).unwrap_or_default();
+            if let Ok(mut tabs) = self.tabs.lock() {
+                for tid in &tids {
+                    tabs.remove(tid);
+                }
+            }
+            (tids, wins.is_empty())
+        };
+
+        for label in [
+            format!("{window_id}-overlay"),
+            format!("{window_id}-sidebar"),
+            format!("{window_id}-top"),
+        ] {
+            if let Some(wv) = app.get_webview(&label) {
+                let _ = wv.close();
+            }
+        }
+        for tid in tab_ids {
+            if let Some(wv) = app.get_webview(&tid) {
+                let _ = wv.close();
+            }
+        }
+        if let Some(win) = app.get_window(window_id) {
+            let _ = win.destroy();
+        }
+        if is_last {
+            app.exit(0);
+        }
     }
 
     pub fn open_tab(
@@ -925,7 +982,7 @@ impl BrowserState {
         }
 
         if let Some(wv) = app.get_webview(tab_id) {
-            suspend_tab_webview(&wv);
+            set_webview_visible(&wv, false);
             let _ = wv.close();
         }
         if let Ok(mut tabs) = self.tabs.lock() {

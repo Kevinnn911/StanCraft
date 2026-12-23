@@ -59,7 +59,7 @@ pub fn get_window_snapshot(
 }
 
 #[tauri::command]
-pub fn open_tab(
+pub async fn open_tab(
     app: AppHandle,
     state: State<'_, Arc<BrowserState>>,
     window_id: Option<String>,
@@ -73,7 +73,7 @@ pub fn open_tab(
 }
 
 #[tauri::command]
-pub fn activate_tab(
+pub async fn activate_tab(
     app: AppHandle,
     state: State<'_, Arc<BrowserState>>,
     window_id: Option<String>,
@@ -85,7 +85,7 @@ pub fn activate_tab(
 }
 
 #[tauri::command]
-pub fn close_tab(
+pub async fn close_tab(
     app: AppHandle,
     state: State<'_, Arc<BrowserState>>,
     window_id: Option<String>,
@@ -97,7 +97,7 @@ pub fn close_tab(
 }
 
 #[tauri::command]
-pub fn reopen_closed_tab(
+pub async fn reopen_closed_tab(
     app: AppHandle,
     state: State<'_, Arc<BrowserState>>,
     window_id: Option<String>,
@@ -113,7 +113,7 @@ pub fn reopen_closed_tab(
 }
 
 #[tauri::command]
-pub fn navigate_omnibox(
+pub async fn navigate_omnibox(
     app: AppHandle,
     state: State<'_, Arc<BrowserState>>,
     window_id: Option<String>,
@@ -380,7 +380,7 @@ pub fn tab_find_in_page(
 }
 
 #[tauri::command]
-pub fn hibernate_tab(
+pub async fn hibernate_tab(
     app: AppHandle,
     state: State<'_, Arc<BrowserState>>,
     tab_id: String,
@@ -389,7 +389,7 @@ pub fn hibernate_tab(
 }
 
 #[tauri::command]
-pub fn hibernate_all_idle_tabs(
+pub async fn hibernate_all_idle_tabs(
     app: AppHandle,
     state: State<'_, Arc<BrowserState>>,
 ) -> Result<usize, String> {
@@ -403,7 +403,7 @@ pub fn hibernate_all_idle_tabs(
 }
 
 #[tauri::command]
-pub fn purge_browser_ram(
+pub async fn purge_browser_ram(
     app: AppHandle,
     state: State<'_, Arc<BrowserState>>,
     window_id: Option<String>,
@@ -418,7 +418,7 @@ pub fn purge_browser_ram(
 }
 
 #[tauri::command]
-pub fn set_layout_mode(
+pub async fn set_layout_mode(
     app: AppHandle,
     state: State<'_, Arc<BrowserState>>,
     window_id: Option<String>,
@@ -436,7 +436,7 @@ pub fn set_layout_mode(
 }
 
 #[tauri::command]
-pub fn toggle_bookmarks_bar(
+pub async fn toggle_bookmarks_bar(
     app: AppHandle,
     state: State<'_, Arc<BrowserState>>,
     window_id: Option<String>,
@@ -453,7 +453,7 @@ pub fn toggle_bookmarks_bar(
 }
 
 #[tauri::command]
-pub fn set_sidebar_drawer(
+pub async fn set_sidebar_drawer(
     app: AppHandle,
     state: State<'_, Arc<BrowserState>>,
     window_id: Option<String>,
@@ -475,7 +475,7 @@ pub fn set_sidebar_drawer(
 }
 
 #[tauri::command]
-pub fn set_overlay(
+pub async fn set_overlay(
     app: AppHandle,
     state: State<'_, Arc<BrowserState>>,
     window_id: Option<String>,
@@ -497,7 +497,7 @@ pub fn set_overlay(
 }
 
 #[tauri::command]
-pub fn toggle_split_view(
+pub async fn toggle_split_view(
     app: AppHandle,
     state: State<'_, Arc<BrowserState>>,
     window_id: Option<String>,
@@ -555,7 +555,7 @@ pub fn toggle_split_view(
 }
 
 #[tauri::command]
-pub fn switch_workspace(
+pub async fn switch_workspace(
     app: AppHandle,
     state: State<'_, Arc<BrowserState>>,
     window_id: Option<String>,
@@ -628,7 +628,7 @@ pub fn create_workspace(
 }
 
 #[tauri::command]
-pub fn new_browser_window(
+pub async fn new_browser_window(
     app: AppHandle,
     state: State<'_, Arc<BrowserState>>,
     url: Option<String>,
@@ -1121,7 +1121,7 @@ pub fn update_browser_settings(
 }
 
 #[tauri::command]
-pub fn browser_window_minimize(app: AppHandle, window_id: String) -> Result<(), String> {
+pub async fn browser_window_minimize(app: AppHandle, window_id: String) -> Result<(), String> {
     if let Some(w) = app.get_window(&window_id) {
         w.minimize().map_err(|e| e.to_string())?;
     }
@@ -1129,7 +1129,10 @@ pub fn browser_window_minimize(app: AppHandle, window_id: String) -> Result<(), 
 }
 
 #[tauri::command]
-pub fn browser_window_toggle_maximize(app: AppHandle, window_id: String) -> Result<(), String> {
+pub async fn browser_window_toggle_maximize(
+    app: AppHandle,
+    window_id: String,
+) -> Result<(), String> {
     if let Some(w) = app.get_window(&window_id) {
         if w.is_maximized().unwrap_or(false) {
             w.unmaximize().map_err(|e| e.to_string())?;
@@ -1141,10 +1144,12 @@ pub fn browser_window_toggle_maximize(app: AppHandle, window_id: String) -> Resu
 }
 
 #[tauri::command]
-pub fn browser_window_close(app: AppHandle, window_id: String) -> Result<(), String> {
-    if let Some(w) = app.get_window(&window_id) {
-        w.close().map_err(|e| e.to_string())?;
-    }
+pub async fn browser_window_close(
+    app: AppHandle,
+    state: State<'_, Arc<BrowserState>>,
+    window_id: String,
+) -> Result<(), String> {
+    state.close_browser_window(&app, &window_id);
     Ok(())
 }
 

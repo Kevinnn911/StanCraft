@@ -90,3 +90,19 @@ Catatan bug, root cause, dan resolusi teknis selama pengembangan dan verifikasi.
   4. Menerapkan `ICoreWebView2_19::SetMemoryUsageTargetLevel(LOW)` segera pada setiap tab latar belakang & `{wid}-top`, men-hibernate tab non-aktif saat session restore, serta menurunkan default auto-hibernation timeout ke 120 detik (2 menit).
 - **Verified Benchmark (Windows 11 Live):** Idle/NewTab turun menjadi **95.9 MB** total Private Working Set (7 proses, Rust Host **6.8 MB**, GPU **35.8 MB**); 3 tab aktif (NewTab + Google background + GitHub homepage) hanya **366.9 MB** total dengan tab Google di latar belakang menyusut ke **3.1 MB**.
 - **Target Deadline:** 2026-12-23 (Selesai)
+
+
+### 8. Window BeyondCraft Membeku & Tidak Bisa Ditutup Akibat Deadlock COM STA WebView2 pada Synchronous Tauri Commands
+- **[PRIORITY]:** P0 (Critical UX Blocker)
+- **Location:** `apps/beyondcraft/src-tauri/src/{commands.rs, state.rs, webview_com.rs, lib.rs}`
+- **Severity:** Critical
+- **Status:** RESOLVED
+- **Root Cause:**
+  1. Command Tauri sinkron (`pub fn`) di Windows berjalan langsung pada thread UI utama di dalam callback IPC WebView2. Ketika command seperti `set_overlay`, `set_layout_mode`, `open_tab`, atau `activate_tab` memanggil `window.add_child(...)` (`CreateCoreWebView2Controller`), `tauri-runtime-wry` melihat `current_thread().id() == main_thread_id` dan mengeksekusinya secara re-entrant di dalam callback WebView2 — memicu deadlock COM STA permanen yang membekukan jendela sehingga tidak dapat ditutup.
+  2. Child WebView2 `overlay`/`sidebar` yang dibiarkan dalam keadaan `TrySuspend` saat tersembunyi juga dapat menahan penutupan jendela.
+- **Solution:**
+  1. Mengubah seluruh 17 command Tauri yang membuat/memodifikasi WebView2 atau jendela (`open_tab`, `activate_tab`, `close_tab`, `reopen_closed_tab`, `navigate_omnibox`, `hibernate_tab`, `hibernate_all_idle_tabs`, `purge_browser_ram`, `set_layout_mode`, `toggle_bookmarks_bar`, `set_sidebar_drawer`, `set_overlay`, `toggle_split_view`, `switch_workspace`, `new_browser_window`, `browser_window_minimize`, `browser_window_toggle_maximize`, `browser_window_close`) menjadi `pub async fn` agar berjalan di worker pool Tokio sehingga `tauri-runtime-wry` mem-post pesan ke outer event loop via `proxy.send_event` tanpa re-entrancy.
+  2. Mem-spawn aksi `NewWindowRequested`, keyboard shortcuts di `webview_com.rs`, serta `open_tab` di `serve_primary_instance_pipe` di luar thread UI WebView2.
+  3. Membongkar child WebView `overlay`/`sidebar` dengan `wv.close()` saat ditutup (0 MB RAM, bebas ghost controller) dan memanggil `close_browser_window` (`persist_session` + tutup semua child webviews + `win.destroy()` + `app.exit(0)` bila jendela terakhir).
+- **Verified Live (Windows 11 CDP):** Buka RAM HUD (`ok`) -> Tutup RAM HUD (`ok`) -> Vertical Sidebar ON (`ok`) -> Buka Tab Baru (`tab-...`) -> Klik tombol **X** (`exited=True`, `ExitCode=0`).
+- **Target Deadline:** 2026-12-23 (Selesai)

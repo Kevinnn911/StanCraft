@@ -141,26 +141,26 @@ pub fn run() {
                         .unwrap_or_else(|_| "google".to_string());
                     let safe_urls = sanitize_external_launch_urls(msg.urls, &engine);
                     let focus = msg.focus;
-                    let st_main = Arc::clone(&st_pipe);
-                    let app_main = app_pipe.clone();
-                    let _ = app_pipe.run_on_main_thread(move || {
-                        let target_wid = st_main
-                            .windows
-                            .lock()
-                            .ok()
-                            .and_then(|w| w.keys().next().cloned());
-                        if let Some(wid) = target_wid {
-                            if focus {
-                                if let Some(win) = app_main.get_window(&wid) {
+                    let target_wid = st_pipe
+                        .windows
+                        .lock()
+                        .ok()
+                        .and_then(|w| w.keys().next().cloned());
+                    if let Some(wid) = target_wid {
+                        if focus {
+                            let app_focus = app_pipe.clone();
+                            let wid_focus = wid.clone();
+                            let _ = app_pipe.run_on_main_thread(move || {
+                                if let Some(win) = app_focus.get_window(&wid_focus) {
                                     let _ = win.unminimize();
                                     let _ = win.set_focus();
                                 }
-                            }
-                            for url in safe_urls {
-                                let _ = st_main.open_tab(&app_main, &wid, &url, None, true);
-                            }
+                            });
                         }
-                    });
+                        for url in safe_urls {
+                            let _ = st_pipe.open_tab(&app_pipe, &wid, &url, None, true);
+                        }
+                    }
                 });
             }
 

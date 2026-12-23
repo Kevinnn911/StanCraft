@@ -984,7 +984,12 @@ pub fn attach_tab_com_hooks(
                         let uri = take_pwstr(uri_pw);
                         let _ = args.SetHandled(true);
                         if uri.starts_with("http://") || uri.starts_with("https://") {
-                            let _ = st.open_tab(&app_c, &wid, &uri, None, true);
+                            let st_spawn = Arc::clone(&st);
+                            let app_spawn = app_c.clone();
+                            let wid_spawn = wid.clone();
+                            tauri::async_runtime::spawn(async move {
+                                let _ = st_spawn.open_tab(&app_spawn, &wid_spawn, &uri, None, true);
+                            });
                         }
                     }
                 }
@@ -1180,7 +1185,19 @@ pub fn attach_tab_com_hooks(
                         };
                         match msg {
                             BridgeMessage::Shortcut(act) => {
-                                handle_webview_shortcut(&st, &app_c, &wid, &tid, &act);
+                                let st_spawn = Arc::clone(&st);
+                                let app_spawn = app_c.clone();
+                                let wid_spawn = wid.clone();
+                                let tid_spawn = tid.clone();
+                                tauri::async_runtime::spawn(async move {
+                                    handle_webview_shortcut(
+                                        &st_spawn,
+                                        &app_spawn,
+                                        &wid_spawn,
+                                        &tid_spawn,
+                                        &act,
+                                    );
+                                });
                             }
                             BridgeMessage::UserscriptKvSet {
                                 script_id,
