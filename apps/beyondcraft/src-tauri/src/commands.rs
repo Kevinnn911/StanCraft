@@ -3,14 +3,18 @@
 use crate::adblock::{ShieldEngine, ShieldStats};
 use crate::extensions::{
     download_crx3_from_cws, extract_extension_id, install_crx3_bytes, install_unpacked_folder,
-    list_installed_extensions, parse_userscript_header, ExtensionManifestSummary,
+    list_installed_extensions, parse_userscript_header, safe_remove_extension_dir,
+    ExtensionManifestSummary,
 };
 use crate::importer::{
     detect_local_browsers, import_bookmarks_from_file, DetectedBrowserProfile, ImportSummary,
 };
 use crate::layout::{LayoutMode, SidebarDrawer};
-use crate::omnibox::{classify_input, fetch_google_suggestions, OmniboxAction, OmniboxSuggestion};
-use crate::profiles::{create_profile, list_profiles, ProfileInfo};
+use crate::omnibox::{
+    classify_input, fetch_google_suggestions, validate_internal_page, OmniboxAction,
+    OmniboxSuggestion,
+};
+use crate::profiles::{create_profile, list_profiles, validate_profile_slug, ProfileInfo};
 use crate::state::{BrowserState, BrowserWindowSnapshot, OverlayKind};
 use crate::storage::{Bookmark, DownloadRecord, HistoryEntry, UserscriptRecord, WorkspaceRecord};
 use crate::webview_com::{
@@ -136,16 +140,18 @@ pub fn navigate_omnibox(
     if let Some(tid) = active_tid {
         if let Some(wv) = app.get_webview(&tid) {
             if BrowserState::is_internal_url(&target_url) {
-                let page = target_url
+                let raw_page = target_url
                     .strip_prefix("beyondcraft://")
-                    .unwrap_or("newtab")
-                    .trim_matches('/');
-                let js = format!("window.location.href = 'index.html#/{page}';");
-                let _ = wv.eval(&js);
-                // Re-navigate cleanly by recreating or routing internal app URL
-                if let Ok(app_url) = url::Url::parse(&format!("http://tauri.localhost/index.html#/{page}")) {
-                    let _ = wv.navigate(app_url);
-                }
+                    .unwrap_or("newtab");
+                let page = validate_internal_page(raw_page).map_err(|e| e.to_string())?;
+                let origin = if cfg!(debug_assertions) {
+                    "http://localhost:1421"
+                } else {
+                    "http://tauri.localhost"
+                };
+                let app_url = url::Url::parse(&format!("{origin}/index.html#/{page}?win={wid}"))
+                    .map_err(|e| e.to_string())?;
+                let _ = wv.navigate(app_url);
             } else if let Ok(parsed) = url::Url::parse(&target_url) {
                 let _ = wv.navigate(parsed);
             }
@@ -605,7 +611,8 @@ pub fn launch_profile_window(profile_slug: Option<String>, incognito: bool) -> R
     if incognito {
         cmd.arg("--incognito");
     } else if let Some(slug) = profile_slug {
-        cmd.arg("--profile").arg(slug);
+        let valid = validate_profile_slug(&slug).map_err(|e| e.to_string())?;
+        cmd.arg("--profile").arg(valid);
     }
     cmd.spawn().map_err(|e| e.to_string())?;
     Ok(())
@@ -697,10 +704,46 @@ pub fn list_downloads(state: State<'_, Arc<BrowserState>>) -> Result<Vec<Downloa
     state.db.list_downloads().map_err(|e| e.to_string())
 }
 
+pub fn validate_download_reveal_path(
+    requested: &str,
+    recorded_paths: &[String],
+) -> Result<PathBuf, String> {
+    if requested.trim().is_empty() || requested.chars().any(|c| c.is_control()) {
+        return Err("Invalid download path".to_string());
+    }
+    let req_canon = PathBuf::from(requested)
+        .canonicalize()
+        .map_err(|_| "Download file does not exist on disk".to_string())?;
+    if !req_canon.is_file() {
+        return Err("Download target must be a regular file".to_string());
+    }
+    let matched = recorded_paths.iter().any(|rec| {
+        PathBuf::from(rec)
+            .canonicalize()
+            .map(|c| c == req_canon)
+            .unwrap_or(false)
+    });
+    if !matched {
+        return Err("Refusing to reveal path not recorded in BeyondCraft downloads".to_string());
+    }
+    Ok(req_canon)
+}
+
 #[tauri::command]
-pub fn reveal_download_path(path: String) -> Result<(), String> {
+pub fn reveal_download_path(
+    state: State<'_, Arc<BrowserState>>,
+    path: String,
+) -> Result<(), String> {
+    let recorded: Vec<String> = state
+        .db
+        .list_downloads()
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .map(|d| d.save_path)
+        .collect();
+    let verified = validate_download_reveal_path(&path, &recorded)?;
     Command::new("explorer.exe")
-        .arg(format!("/select,{path}"))
+        .arg(format!("/select,{}", verified.to_string_lossy()))
         .spawn()
         .map_err(|e| e.to_string())?;
     Ok(())
@@ -797,9 +840,41 @@ pub async fn refresh_shield_filter_lists(
     Ok(stats)
 }
 
+fn load_disabled_extension_ids(state: &BrowserState) -> std::collections::HashSet<String> {
+    state
+        .db
+        .get_setting("disabled_extensions")
+        .ok()
+        .flatten()
+        .and_then(|raw| serde_json::from_str::<Vec<String>>(&raw).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .collect()
+}
+
+fn save_disabled_extension_ids(
+    state: &BrowserState,
+    ids: &std::collections::HashSet<String>,
+) -> Result<(), String> {
+    let mut sorted: Vec<String> = ids.iter().cloned().collect();
+    sorted.sort();
+    let json = serde_json::to_string(&sorted).map_err(|e| e.to_string())?;
+    state
+        .db
+        .set_setting("disabled_extensions", &json)
+        .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub fn list_extensions(state: State<'_, Arc<BrowserState>>) -> Vec<ExtensionManifestSummary> {
+    let disabled = load_disabled_extension_ids(&state);
     list_installed_extensions(&state.extensions_dir)
+        .into_iter()
+        .map(|mut ext| {
+            ext.enabled = !disabled.contains(&ext.id);
+            ext
+        })
+        .collect()
 }
 
 #[tauri::command]
@@ -808,12 +883,20 @@ pub async fn install_extension_from_cws(
     state: State<'_, Arc<BrowserState>>,
     input: String,
 ) -> Result<ExtensionManifestSummary, String> {
+    if state.is_incognito {
+        return Err("Installing extensions is disabled in Incognito mode".to_string());
+    }
     let ext_id = extract_extension_id(&input).map_err(|e| e.to_string())?;
     let bytes = download_crx3_from_cws(&ext_id, "134.0.0.0")
         .await
         .map_err(|e| e.to_string())?;
     let summary = install_crx3_bytes(&ext_id, &bytes, &state.extensions_dir)
         .map_err(|e| e.to_string())?;
+
+    let mut disabled = load_disabled_extension_ids(&state);
+    if disabled.remove(&summary.id) {
+        let _ = save_disabled_extension_ids(&state, &disabled);
+    }
 
     if let Some(any_wv) = app.webviews().values().next() {
         add_profile_extension_to_webview(any_wv, &summary.install_path);
@@ -827,8 +910,15 @@ pub fn install_extension_unpacked(
     state: State<'_, Arc<BrowserState>>,
     folder_path: String,
 ) -> Result<ExtensionManifestSummary, String> {
+    if state.is_incognito {
+        return Err("Installing extensions is disabled in Incognito mode".to_string());
+    }
     let summary = install_unpacked_folder(&PathBuf::from(folder_path), &state.extensions_dir)
         .map_err(|e| e.to_string())?;
+    let mut disabled = load_disabled_extension_ids(&state);
+    if disabled.remove(&summary.id) {
+        let _ = save_disabled_extension_ids(&state, &disabled);
+    }
     if let Some(any_wv) = app.webviews().values().next() {
         add_profile_extension_to_webview(any_wv, &summary.install_path);
     }
@@ -838,11 +928,39 @@ pub fn install_extension_unpacked(
 #[tauri::command]
 pub fn toggle_extension_enabled(
     app: AppHandle,
+    state: State<'_, Arc<BrowserState>>,
     name_or_id: String,
     enabled: bool,
 ) -> Result<(), String> {
+    if state.is_incognito {
+        return Err("Modifying extensions is disabled in Incognito mode".to_string());
+    }
+    let installed = list_installed_extensions(&state.extensions_dir);
+    let matched = installed
+        .iter()
+        .find(|e| e.id == name_or_id || e.name == name_or_id);
+
+    let mut disabled = load_disabled_extension_ids(&state);
+    let persist_key = matched
+        .map(|e| e.id.clone())
+        .unwrap_or_else(|| name_or_id.clone());
+    if enabled {
+        disabled.remove(&persist_key);
+    } else {
+        disabled.insert(persist_key);
+    }
+    save_disabled_extension_ids(&state, &disabled)?;
+
     if let Some(any_wv) = app.webviews().values().next() {
-        set_profile_extension_enabled_on_webview(any_wv, &name_or_id, enabled);
+        if let Some(ext) = matched {
+            if enabled {
+                add_profile_extension_to_webview(any_wv, &ext.install_path);
+            }
+            set_profile_extension_enabled_on_webview(any_wv, &ext.name, enabled);
+            set_profile_extension_enabled_on_webview(any_wv, &ext.id, enabled);
+        } else {
+            set_profile_extension_enabled_on_webview(any_wv, &name_or_id, enabled);
+        }
     }
     Ok(())
 }
@@ -854,12 +972,19 @@ pub fn remove_extension(
     ext_id: String,
     name: String,
 ) -> Result<(), String> {
+    if state.is_incognito {
+        return Err("Removing extensions is disabled in Incognito mode".to_string());
+    }
+    safe_remove_extension_dir(&state.extensions_dir, &ext_id).map_err(|e| e.to_string())?;
+
+    let mut disabled = load_disabled_extension_ids(&state);
+    if disabled.remove(&ext_id) {
+        let _ = save_disabled_extension_ids(&state, &disabled);
+    }
+
     if let Some(any_wv) = app.webviews().values().next() {
         remove_profile_extension_from_webview(any_wv, &name);
-    }
-    let dir = state.extensions_dir.join(&ext_id);
-    if dir.exists() && dir.starts_with(&state.extensions_dir) {
-        std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
+        remove_profile_extension_from_webview(any_wv, &ext_id);
     }
     Ok(())
 }
@@ -984,4 +1109,25 @@ pub fn browser_window_start_dragging(app: AppHandle, window_id: String) -> Resul
         w.start_dragging().map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use tempfile::TempDir;
+
+    #[test]
+    fn validate_download_reveal_path_blocks_unrecorded_files_and_accepts_recorded_file() {
+        let tmp = TempDir::new().expect("tmp");
+        let good = tmp.path().join("report.pdf");
+        let other = tmp.path().join("secret.txt");
+        fs::write(&good, b"ok").expect("write good");
+        fs::write(&other, b"nope").expect("write other");
+
+        let recorded = vec![good.to_string_lossy().to_string()];
+        assert!(validate_download_reveal_path(&good.to_string_lossy(), &recorded).is_ok());
+        assert!(validate_download_reveal_path(&other.to_string_lossy(), &recorded).is_err());
+        assert!(validate_download_reveal_path("C:\\nonexistent.exe", &recorded).is_err());
+    }
 }

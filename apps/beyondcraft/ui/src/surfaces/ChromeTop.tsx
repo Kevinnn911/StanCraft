@@ -325,6 +325,17 @@ export function ChromeTop({ snapshot, bookmarks, api }: ChromeTopProps): JSX.Ele
                 e.currentTarget.select();
               }}
               onBlur={() => setEditing(false)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  setEditing(false);
+                  setOmniboxText(
+                    activeTab?.url === "beyondcraft://newtab" ? "" : (activeTab?.url ?? ""),
+                  );
+                  void api.setOverlay(snapshot.window_id, "none", "");
+                  e.currentTarget.blur();
+                }
+              }}
               onChange={(e) => {
                 const val = e.target.value;
                 setOmniboxText(val);

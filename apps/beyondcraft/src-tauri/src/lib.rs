@@ -13,37 +13,59 @@ pub mod state;
 pub mod webview_com;
 
 use crate::extensions::list_installed_extensions;
+use crate::omnibox::{classify_input, OmniboxAction};
+#[cfg(windows)]
+use crate::profiles::{bind_primary_instance_pipe, serve_primary_instance_pipe};
 use crate::profiles::{
-    parse_launch_args, pipe_name_for_profile, send_single_instance_message,
-    start_single_instance_server, SingleInstanceMessage,
+    parse_launch_args, pipe_name_for_profile, send_single_instance_message, SingleInstanceMessage,
 };
 use crate::state::BrowserState;
 use crate::webview_com::add_profile_extension_to_webview;
 use stancraft_core::paths::{default_appdata_root, discover_suite_root, resolve_suite_paths};
+use std::collections::HashSet;
 use std::sync::Arc;
 use tauri::Manager;
 
-pub fn run() {
-    let launch_args = parse_launch_args(std::env::args()).unwrap_or(profiles::LaunchArgs {
-        profile_slug: "default".to_string(),
-        incognito: false,
-        initial_urls: Vec::new(),
-    });
+fn sanitize_external_launch_urls(raw_urls: Vec<String>, default_engine: &str) -> Vec<String> {
+    raw_urls
+        .into_iter()
+        .filter_map(|raw| match classify_input(&raw, default_engine).ok()? {
+            OmniboxAction::Navigate { url }
+            | OmniboxAction::Search { url, .. }
+            | OmniboxAction::InternalPage { url, .. } => Some(url),
+        })
+        .collect()
+}
 
-    // Per-profile single-instance Named Pipe check (skipped for ephemeral --incognito windows)
-    let pipe_name = pipe_name_for_profile(&launch_args.profile_slug);
-    if !launch_args.incognito {
-        let forwarded = tauri::async_runtime::block_on(send_single_instance_message(
-            &pipe_name,
-            &SingleInstanceMessage {
-                urls: launch_args.initial_urls.clone(),
-                focus: true,
-            },
-        ));
-        if forwarded {
+pub fn run() {
+    let launch_args = match parse_launch_args(std::env::args()) {
+        Ok(args) => args,
+        Err(err) => {
+            eprintln!("[BeyondCraft] Invalid launch arguments: {err}");
             return;
         }
-    }
+    };
+
+    // Acquire per-profile single-instance Named Pipe lock BEFORE opening SQLite or WebView2
+    let pipe_name = pipe_name_for_profile(&launch_args.profile_slug);
+    #[cfg(windows)]
+    let mut primary_pipe = if !launch_args.incognito {
+        match tauri::async_runtime::block_on(async { bind_primary_instance_pipe(&pipe_name) }) {
+            Some(server) => Some(server),
+            None => {
+                let _ = tauri::async_runtime::block_on(send_single_instance_message(
+                    &pipe_name,
+                    &SingleInstanceMessage {
+                        urls: launch_args.initial_urls.clone(),
+                        focus: true,
+                    },
+                ));
+                return;
+            }
+        }
+    } else {
+        None
+    };
 
     let suite_root = discover_suite_root();
     let appdata_root = default_appdata_root();
@@ -53,7 +75,12 @@ pub fn run() {
     let state = BrowserState::new(paths, launch_args.profile_slug.clone(), launch_args.incognito)
         .expect("Failed to initialize BeyondCraft BrowserState");
 
-    let initial_urls = launch_args.initial_urls;
+    let default_engine = state
+        .default_search_engine
+        .read()
+        .expect("engine")
+        .clone();
+    let initial_urls = sanitize_external_launch_urls(launch_args.initial_urls, &default_engine);
     let is_incognito = launch_args.incognito;
     let state_for_setup = Arc::clone(&state);
 
@@ -62,7 +89,7 @@ pub fn run() {
         .setup(move |app| {
             let handle = app.handle().clone();
 
-            // Determine initial tabs (CLI args > saved session > beyondcraft://newtab)
+            // Determine initial tabs (validated CLI args > saved session > beyondcraft://newtab)
             let start_urls = if !initial_urls.is_empty() {
                 initial_urls
             } else if !is_incognito {
@@ -80,34 +107,60 @@ pub fn run() {
                 .create_browser_window(&handle, start_urls)
                 .map_err(std::io::Error::other)?;
 
-            // Load persisted MV3 extensions into WebView2 profile
-            if let Some(top_wv) = handle.get_webview(&format!("{first_wid}-top")) {
-                for ext in list_installed_extensions(&state_for_setup.extensions_dir) {
-                    add_profile_extension_to_webview(&top_wv, &ext.install_path);
+            // Load enabled persisted MV3 extensions into WebView2 profile (skip Incognito & disabled IDs)
+            if !is_incognito {
+                let disabled: HashSet<String> = state_for_setup
+                    .db
+                    .get_setting("disabled_extensions")
+                    .ok()
+                    .flatten()
+                    .and_then(|raw| serde_json::from_str::<Vec<String>>(&raw).ok())
+                    .unwrap_or_default()
+                    .into_iter()
+                    .collect();
+
+                if let Some(top_wv) = handle.get_webview(&format!("{first_wid}-top")) {
+                    for ext in list_installed_extensions(&state_for_setup.extensions_dir) {
+                        if !disabled.contains(&ext.id) {
+                            add_profile_extension_to_webview(&top_wv, &ext.install_path);
+                        }
+                    }
                 }
             }
 
-            // Start per-profile single-instance Named Pipe listener
-            if !is_incognito {
+            // Serve already-bound per-profile Named Pipe listener, dispatching UI actions on main thread
+            #[cfg(windows)]
+            if let Some(bound_server) = primary_pipe.take() {
                 let st_pipe = Arc::clone(&state_for_setup);
                 let app_pipe = handle.clone();
-                start_single_instance_server(pipe_name, move |msg| {
-                    let target_wid = st_pipe
-                        .windows
-                        .lock()
-                        .ok()
-                        .and_then(|w| w.keys().next().cloned());
-                    if let Some(wid) = target_wid {
-                        if msg.focus {
-                            if let Some(win) = app_pipe.get_window(&wid) {
-                                let _ = win.unminimize();
-                                let _ = win.set_focus();
+                serve_primary_instance_pipe(bound_server, pipe_name, move |msg| {
+                    let engine = st_pipe
+                        .default_search_engine
+                        .read()
+                        .map(|g| g.clone())
+                        .unwrap_or_else(|_| "google".to_string());
+                    let safe_urls = sanitize_external_launch_urls(msg.urls, &engine);
+                    let focus = msg.focus;
+                    let st_main = Arc::clone(&st_pipe);
+                    let app_main = app_pipe.clone();
+                    let _ = app_pipe.run_on_main_thread(move || {
+                        let target_wid = st_main
+                            .windows
+                            .lock()
+                            .ok()
+                            .and_then(|w| w.keys().next().cloned());
+                        if let Some(wid) = target_wid {
+                            if focus {
+                                if let Some(win) = app_main.get_window(&wid) {
+                                    let _ = win.unminimize();
+                                    let _ = win.set_focus();
+                                }
+                            }
+                            for url in safe_urls {
+                                let _ = st_main.open_tab(&app_main, &wid, &url, None, true);
                             }
                         }
-                        for url in msg.urls {
-                            let _ = st_pipe.open_tab(&app_pipe, &wid, &url, None, true);
-                        }
-                    }
+                    });
                 });
             }
 

@@ -84,6 +84,32 @@ fn looks_like_host_or_url(input: &str) -> bool {
     false
 }
 
+pub const ALLOWED_INTERNAL_PAGES: &[&str] = &[
+    "newtab",
+    "settings",
+    "extensions",
+    "history",
+    "bookmarks",
+    "downloads",
+    "performance",
+];
+
+pub fn validate_internal_page(raw_page: &str) -> CoreResult<String> {
+    let clean = raw_page.trim().trim_matches('/').to_ascii_lowercase();
+    let page = if clean.is_empty() {
+        "newtab".to_string()
+    } else {
+        clean
+    };
+    if ALLOWED_INTERNAL_PAGES.contains(&page.as_str()) {
+        Ok(page)
+    } else {
+        Err(CoreError::InvalidInput(format!(
+            "Unsupported or unsafe beyondcraft:// route: {raw_page}"
+        )))
+    }
+}
+
 pub fn classify_input(raw_input: &str, default_engine: &str) -> CoreResult<OmniboxAction> {
     let trimmed = raw_input.trim();
     if trimmed.is_empty() {
@@ -104,11 +130,10 @@ pub fn classify_input(raw_input: &str, default_engine: &str) -> CoreResult<Omnib
     }
 
     if let Some(rest) = lower.strip_prefix("beyondcraft://") {
-        let page = rest.trim_matches('/').split('/').next().unwrap_or("newtab");
-        let page = if page.is_empty() { "newtab" } else { page };
+        let page = validate_internal_page(rest)?;
         return Ok(OmniboxAction::InternalPage {
-            page: page.to_string(),
             url: format!("beyondcraft://{page}"),
+            page,
         });
     }
 
@@ -240,5 +265,12 @@ mod tests {
         let js_err =
             classify_input("javascript:alert(1)", "google").expect_err("must block js scheme");
         assert!(matches!(js_err, CoreError::SecurityViolation(_)));
+    }
+
+    #[test]
+    fn omnibox_rejects_unallowlisted_or_injected_beyondcraft_routes() {
+        assert!(classify_input("beyondcraft://settings';alert(1);//", "google").is_err());
+        assert!(classify_input("beyondcraft://unknown-route", "google").is_err());
+        assert!(classify_input("beyondcraft://extensions", "google").is_ok());
     }
 }

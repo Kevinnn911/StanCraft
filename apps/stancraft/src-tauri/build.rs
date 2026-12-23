@@ -74,12 +74,43 @@ fn ensure_webview2_loader_dll() {
         search_roots.push(profile.join(".cargo").join("registry").join("src"));
     }
 
-    if let Some(src) = find_x64_webview2_loader(&search_roots) {
-        let dest = profile_dir.join("WebView2Loader.dll");
-        if !dest.exists() || fs::metadata(&src).ok().map(|m| m.len()) != fs::metadata(&dest).ok().map(|m| m.len()) {
-            let _ = fs::copy(&src, &dest);
+    let is_windows_gnu = env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
+        && env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("gnu");
+
+    match find_x64_webview2_loader(&search_roots) {
+        Some(src) => {
+            let dest = profile_dir.join("WebView2Loader.dll");
+            let src_bytes = fs::read(&src).unwrap_or_else(|e| {
+                panic!("Failed to read x64 WebView2Loader.dll from {}: {e}", src.display())
+            });
+            let needs_copy = fs::read(&dest).map(|b| b != src_bytes).unwrap_or(true);
+            if needs_copy {
+                let tmp = profile_dir.join(format!("WebView2Loader.{}.tmp", std::process::id()));
+                fs::write(&tmp, &src_bytes).unwrap_or_else(|e| {
+                    panic!("Failed to stage WebView2Loader.dll at {}: {e}", tmp.display())
+                });
+                if let Err(rename_err) = fs::rename(&tmp, &dest) {
+                    let _ = fs::remove_file(&tmp);
+                    let already_matches = fs::read(&dest).map(|b| b == src_bytes).unwrap_or(false);
+                    if !already_matches {
+                        fs::copy(&src, &dest).unwrap_or_else(|copy_err| {
+                            panic!(
+                                "Failed to deploy x64 WebView2Loader.dll to {} (rename: {rename_err}; copy: {copy_err})",
+                                dest.display()
+                            )
+                        });
+                    }
+                }
+            }
+            println!("cargo:rerun-if-changed={}", src.display());
         }
-        println!("cargo:rerun-if-changed={}", src.display());
+        None if is_windows_gnu => {
+            panic!(
+                "x64 WebView2Loader.dll is required on x86_64-pc-windows-gnu but was not found in {:?}",
+                search_roots
+            );
+        }
+        None => {}
     }
 }
 

@@ -310,7 +310,15 @@ pub async fn install_github_app(
     let derived_name = name
         .filter(|n| !n.trim().is_empty())
         .unwrap_or_else(|| repo.split('/').next_back().unwrap_or(&repo).to_string());
-    let target_id = app_id.unwrap_or_else(|| slugify_app_id(&derived_name));
+    let target_id = slugify_app_id(
+        app_id
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(&derived_name),
+    );
+    if target_id.is_empty() {
+        return Err("Invalid app_id derived from input".to_string());
+    }
     let installed_ver = registry
         .apps
         .iter()
@@ -375,10 +383,41 @@ pub async fn install_github_app(
     Ok(outcome)
 }
 
+pub fn validate_installer_path(downloads_dir: &Path, raw_path: &str) -> CoreResult<PathBuf> {
+    let candidate = PathBuf::from(raw_path.trim());
+    if !candidate.exists() || !candidate.is_file() {
+        return Err(CoreError::NotFound(format!(
+            "Installer file not found: {}",
+            candidate.display()
+        )));
+    }
+    let canon_root = downloads_dir.canonicalize()?;
+    let canon_file = candidate.canonicalize()?;
+    if !canon_file.starts_with(&canon_root) {
+        return Err(CoreError::SecurityViolation(
+            "Refusing to execute installer outside StanCraft downloads directory".to_string(),
+        ));
+    }
+    let ext_ok = canon_file
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case("msi") || e.eq_ignore_ascii_case("exe"))
+        .unwrap_or(false);
+    if !ext_ok {
+        return Err(CoreError::SecurityViolation(
+            "External installer must be a .msi or .exe file".to_string(),
+        ));
+    }
+    Ok(canon_file)
+}
+
 #[tauri::command]
 pub fn launch_external_installer(installer_path: String) -> Result<u32, String> {
-    let path = PathBuf::from(&installer_path);
-    launch_executable(&path, &[]).map_err(|e| e.to_string())
+    let (suite_root, appdata_root) = current_roots();
+    let paths = resolve_suite_paths(&suite_root, &appdata_root).map_err(|e| e.to_string())?;
+    let verified = validate_installer_path(&paths.downloads_dir, &installer_path)
+        .map_err(|e| e.to_string())?;
+    launch_executable(&verified, &[]).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -410,7 +449,13 @@ pub fn switch_suite_storage(
     let mut bc_stats = inspect_process_tree_by_names(&["beyondcraft.exe"]);
     if bc_stats.is_running && stop_running {
         let _ = stop_pids(&bc_stats.pids);
-        bc_stats = inspect_process_tree_by_names(&["beyondcraft.exe"]);
+        for _ in 0..25 {
+            std::thread::sleep(std::time::Duration::from_millis(160));
+            bc_stats = inspect_process_tree_by_names(&["beyondcraft.exe"]);
+            if !bc_stats.is_running {
+                break;
+            }
+        }
     }
 
     let next_paths = switch_storage_mode(
@@ -529,5 +574,19 @@ mod tests {
         .expect("register ok");
         assert_eq!(added.id, "my-custom-tool");
         assert_eq!(added.source, AppSource::LocalPath);
+    }
+
+    #[test]
+    fn validate_installer_path_rejects_paths_outside_downloads_dir() {
+        let tmp = TempDir::new().expect("tmp");
+        let dl_dir = tmp.path().join("downloads");
+        fs::create_dir_all(&dl_dir).expect("mkdir");
+        let valid_msi = dl_dir.join("app-setup.msi");
+        fs::write(&valid_msi, b"msi").expect("write msi");
+        let outside = tmp.path().join("outside.exe");
+        fs::write(&outside, b"exe").expect("write outside");
+
+        assert!(validate_installer_path(&dl_dir, &valid_msi.to_string_lossy()).is_ok());
+        assert!(validate_installer_path(&dl_dir, &outside.to_string_lossy()).is_err());
     }
 }

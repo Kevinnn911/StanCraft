@@ -230,7 +230,14 @@ export function ExtensionsPage({
                         ) : null}
                         <Toggle
                           checked={ext.enabled}
-                          onChange={(next) => void api.toggleExtensionEnabled(ext.name, next)}
+                          onChange={async (next) => {
+                            try {
+                              await api.toggleExtensionEnabled(ext.id, next);
+                              await loadAll();
+                            } catch (err) {
+                              setStatus(String(err));
+                            }
+                          }}
                           label={`Toggle ${ext.name}`}
                         />
                         <Button

@@ -369,6 +369,90 @@ fn find_primary_executable(extracted_files: &[PathBuf]) -> Option<PathBuf> {
     candidates.first().map(|p| (*p).clone())
 }
 
+pub fn sanitize_asset_filename(raw: &str) -> CoreResult<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains("..")
+        || trimmed.starts_with('.')
+    {
+        return Err(CoreError::SecurityViolation(format!(
+            "Invalid or unsafe release asset filename: {raw}"
+        )));
+    }
+    if !trimmed
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+' | ' '))
+    {
+        return Err(CoreError::SecurityViolation(format!(
+            "Release asset filename contains disallowed characters: {raw}"
+        )));
+    }
+    Ok(trimmed.to_string())
+}
+
+pub fn install_zip_atomically(zip_path: &Path, install_dir: &Path) -> CoreResult<PathBuf> {
+    let parent = install_dir
+        .parent()
+        .ok_or_else(|| CoreError::InvalidInput("Install directory missing parent".to_string()))?;
+    fs::create_dir_all(parent)?;
+    let dir_name = install_dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("app");
+    let staging_dir = parent.join(format!(".staging-{dir_name}"));
+    if staging_dir.exists() {
+        let _ = fs::remove_dir_all(&staging_dir);
+    }
+
+    let extracted = match extract_zip_safely(zip_path, &staging_dir) {
+        Ok(files) => files,
+        Err(err) => {
+            let _ = fs::remove_dir_all(&staging_dir);
+            return Err(err);
+        }
+    };
+
+    let staged_exe = match find_primary_executable(&extracted) {
+        Some(exe) => exe,
+        None => {
+            let _ = fs::remove_dir_all(&staging_dir);
+            return Err(CoreError::NotFound(
+                "Extracted ZIP contained no .exe binary".to_string(),
+            ));
+        }
+    };
+
+    let rel_exe = staged_exe
+        .strip_prefix(staging_dir.canonicalize()?)
+        .unwrap_or(&staged_exe)
+        .to_path_buf();
+
+    let backup_dir = parent.join(format!(".backup-{dir_name}"));
+    if backup_dir.exists() {
+        let _ = fs::remove_dir_all(&backup_dir);
+    }
+    let had_existing = install_dir.exists();
+    if had_existing {
+        fs::rename(install_dir, &backup_dir)?;
+    }
+
+    if let Err(err) = fs::rename(&staging_dir, install_dir) {
+        if had_existing && backup_dir.exists() {
+            let _ = fs::rename(&backup_dir, install_dir);
+        }
+        let _ = fs::remove_dir_all(&staging_dir);
+        return Err(err.into());
+    }
+
+    if backup_dir.exists() {
+        let _ = fs::remove_dir_all(&backup_dir);
+    }
+
+    Ok(install_dir.join(rel_exe))
+}
+
 pub async fn download_and_install_release<F>(
     paths: &SuitePaths,
     app_id: &str,
@@ -378,10 +462,11 @@ pub async fn download_and_install_release<F>(
 where
     F: Fn(u64, Option<u64>) + Send + Sync,
 {
-    let asset_name = release
+    let raw_asset_name = release
         .asset_name
         .as_deref()
         .ok_or_else(|| CoreError::NotFound("No compatible Windows x64 asset found".to_string()))?;
+    let asset_name = sanitize_asset_filename(raw_asset_name)?;
     let asset_url = release
         .asset_url
         .as_deref()
@@ -403,7 +488,7 @@ where
     let total_bytes = response.content_length();
 
     fs::create_dir_all(&paths.downloads_dir)?;
-    let download_file = paths.downloads_dir.join(asset_name);
+    let download_file = paths.downloads_dir.join(&asset_name);
     let mut out = File::create(&download_file)?;
     let mut downloaded = 0u64;
 
@@ -418,7 +503,7 @@ where
     let mut checksum_verified = false;
     let sha256_hex = if let Some(checksum_url) = &release.checksum_url {
         let cs_text = client.get(checksum_url).send().await?.text().await?;
-        if let Some(expected) = parse_checksum_file(&cs_text, asset_name) {
+        if let Some(expected) = parse_checksum_file(&cs_text, &asset_name) {
             checksum_verified = true;
             verify_sha256(&download_file, &expected)?
         } else {
@@ -431,13 +516,7 @@ where
     let install_dir = paths.apps_dir.join(&safe_id);
     match asset_kind {
         AssetKind::PortableZip => {
-            if install_dir.exists() {
-                fs::remove_dir_all(&install_dir)?;
-            }
-            let extracted = extract_zip_safely(&download_file, &install_dir)?;
-            let exe = find_primary_executable(&extracted).ok_or_else(|| {
-                CoreError::NotFound("Extracted ZIP contained no .exe binary".to_string())
-            })?;
+            let exe = install_zip_atomically(&download_file, &install_dir)?;
             Ok(InstallOutcome {
                 installed_version: release.latest_version.clone(),
                 install_dir,
@@ -449,8 +528,10 @@ where
         }
         AssetKind::StandaloneExe => {
             fs::create_dir_all(&install_dir)?;
-            let target_exe = install_dir.join(asset_name);
-            fs::copy(&download_file, &target_exe)?;
+            let target_exe = install_dir.join(&asset_name);
+            let tmp_exe = install_dir.join(format!(".tmp-{asset_name}"));
+            fs::copy(&download_file, &tmp_exe)?;
+            fs::rename(&tmp_exe, &target_exe)?;
             Ok(InstallOutcome {
                 installed_version: release.latest_version.clone(),
                 install_dir,
@@ -561,5 +642,28 @@ mod tests {
         assert!(is_newer_version("v0.7.0", "0.7.1"));
         assert!(!is_newer_version("0.7.0", "v0.7.0"));
         assert!(!is_newer_version("0.8.0", "0.7.9"));
+    }
+
+    #[test]
+    fn sanitize_asset_filename_blocks_traversal_and_staging_preserves_existing_dir() {
+        assert_eq!(
+            sanitize_asset_filename("craft-win-x64.zip").expect("valid name"),
+            "craft-win-x64.zip"
+        );
+        assert!(sanitize_asset_filename("../../evil.exe").is_err());
+        assert!(sanitize_asset_filename("sub/dir/app.zip").is_err());
+
+        let tmp = TempDir::new().expect("tmp");
+        let existing_dir = tmp.path().join("apps").join("demo");
+        fs::create_dir_all(&existing_dir).expect("mkdir");
+        fs::write(existing_dir.join("good.exe"), b"original-good").expect("write");
+
+        let bad_zip = tmp.path().join("corrupt.zip");
+        fs::write(&bad_zip, b"not-a-real-zip").expect("write bad zip");
+        assert!(install_zip_atomically(&bad_zip, &existing_dir).is_err());
+        assert_eq!(
+            fs::read(existing_dir.join("good.exe")).expect("existing preserved"),
+            b"original-good"
+        );
     }
 }

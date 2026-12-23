@@ -206,4 +206,17 @@ describe("BeyondCraft Adaptive Surfaces", () => {
     rerender(<ChromeOverlay snapshot={makeSnapshot({ overlay: "find" })} api={api} />);
     expect(screen.getByPlaceholderText("Find in page...")).toBeInTheDocument();
   });
+
+  it("ChromeTop keeps typed omnibox text intact and Escape dismisses omnibox overlay", () => {
+    const api = makeMockApi();
+    render(<ChromeTop snapshot={makeSnapshot()} bookmarks={[]} api={api} />);
+    const input = screen.getByLabelText("Address bar") as HTMLInputElement;
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: "rust lang" } });
+    expect(input.value).toBe("rust lang");
+    expect(api.setOverlay).toHaveBeenCalledWith("win-1", "omnibox", "rust lang");
+
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(api.setOverlay).toHaveBeenCalledWith("win-1", "none", "");
+  });
 });

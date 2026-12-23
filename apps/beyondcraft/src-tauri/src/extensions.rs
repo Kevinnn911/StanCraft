@@ -260,6 +260,41 @@ fn copy_dir_all(src: &Path, dst: &Path) -> CoreResult<()> {
     Ok(())
 }
 
+pub fn safe_remove_extension_dir(extensions_root: &Path, ext_id: &str) -> CoreResult<()> {
+    use std::path::Component;
+
+    let trimmed = ext_id.trim();
+    if trimmed.is_empty() || trimmed.starts_with('.') {
+        return Err(CoreError::SecurityViolation(format!(
+            "Invalid extension id for removal: {ext_id}"
+        )));
+    }
+    let mut comps = Path::new(trimmed).components();
+    match (comps.next(), comps.next()) {
+        (Some(Component::Normal(_)), None) => {}
+        _ => {
+            return Err(CoreError::SecurityViolation(format!(
+                "Extension id must be a single normal directory name: {ext_id}"
+            )));
+        }
+    }
+
+    let canon_root = extensions_root.canonicalize()?;
+    let target = extensions_root.join(trimmed);
+    if !target.exists() {
+        return Ok(());
+    }
+    let canon_target = target.canonicalize()?;
+    if !canon_target.starts_with(&canon_root) || canon_target == canon_root {
+        return Err(CoreError::SecurityViolation(format!(
+            "Refusing to remove directory outside extensions root: {}",
+            canon_target.display()
+        )));
+    }
+    fs::remove_dir_all(&canon_target)?;
+    Ok(())
+}
+
 pub fn install_unpacked_folder(
     source_folder: &Path,
     extensions_root: &Path,
@@ -291,11 +326,27 @@ pub fn install_unpacked_folder(
     };
 
     let _ = inspect_manifest(&ext_id, source_folder)?;
+    fs::create_dir_all(extensions_root)?;
     let final_dir = extensions_root.join(&ext_id);
+
+    // If user reloads an extension already stored at final_dir, inspect in place without deleting!
+    if final_dir.exists() {
+        if let (Ok(canon_src), Ok(canon_dst)) = (source_folder.canonicalize(), final_dir.canonicalize()) {
+            if canon_src == canon_dst {
+                return inspect_manifest(&ext_id, &final_dir);
+            }
+        }
+    }
+
+    let staging_dir = extensions_root.join(format!(".staging-{ext_id}"));
+    if staging_dir.exists() {
+        let _ = fs::remove_dir_all(&staging_dir);
+    }
+    copy_dir_all(source_folder, &staging_dir)?;
     if final_dir.exists() {
         fs::remove_dir_all(&final_dir)?;
     }
-    copy_dir_all(source_folder, &final_dir)?;
+    fs::rename(&staging_dir, &final_dir)?;
     inspect_manifest(&ext_id, &final_dir)
 }
 
@@ -445,11 +496,13 @@ pub fn url_matches_userscript(script: &ParsedUserscript, url: &str) -> bool {
         .any(|p| wildcard_matches(p, url))
 }
 
-/// Wraps a userscript in an isolated IIFE providing safe GM_* APIs (no CORS-bypassing XHR).
+/// Wraps a userscript in an isolated IIFE providing safe GM_* APIs (no CORS-bypassing XHR)
+/// authenticated with a per-session secret token closed inside the IIFE scope.
 pub fn build_injected_userscript_js(
     script_id: &str,
     parsed: &ParsedUserscript,
     initial_kv: &HashMap<String, String>,
+    bridge_token: &str,
 ) -> String {
     let kv_json = serde_json::to_string(initial_kv).unwrap_or_else(|_| "{}".to_string());
     let info_json = serde_json::json!({
@@ -463,11 +516,13 @@ pub fn build_injected_userscript_js(
     })
     .to_string();
     let id_json = serde_json::to_string(script_id).unwrap_or_else(|_| "\"\"".to_string());
+    let token_json = serde_json::to_string(bridge_token).unwrap_or_else(|_| "\"\"".to_string());
 
     format!(
         r#"(function() {{
   "use strict";
   const __bcScriptId = {id_json};
+  const __bcToken = {token_json};
   const __bcStore = Object.assign(Object.create(null), {kv_json});
   const GM_info = {info_json};
   function GM_addStyle(cssText) {{
@@ -488,6 +543,7 @@ pub fn build_injected_userscript_js(
     try {{
       window.chrome?.webview?.postMessage(JSON.stringify({{
         type: "userscript_kv_set",
+        token: __bcToken,
         script_id: __bcScriptId,
         key: k,
         value: v
@@ -500,6 +556,7 @@ pub fn build_injected_userscript_js(
     try {{
       window.chrome?.webview?.postMessage(JSON.stringify({{
         type: "userscript_kv_delete",
+        token: __bcToken,
         script_id: __bcScriptId,
         key: k
       }}));
@@ -639,9 +696,43 @@ GM_addStyle('body { max-width: 100%; }');
         ));
         assert!(!url_matches_userscript(&parsed, "https://google.com/"));
 
-        let wrapped = build_injected_userscript_js("us-1", &parsed, &HashMap::new());
+        let wrapped = build_injected_userscript_js("us-1", &parsed, &HashMap::new(), "test-token");
         assert!(wrapped.contains("GM_addStyle"));
         assert!(wrapped.contains("GM_getValue"));
         assert!(!wrapped.contains("GM_xmlhttpRequest"));
+    }
+
+    #[test]
+    fn safe_remove_extension_dir_blocks_parent_traversal_and_removes_valid_child() {
+        let tmp = TempDir::new().expect("tmp");
+        let root = tmp.path().join("extensions");
+        let valid_ext = root.join("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+        let sibling = tmp.path().join("keep_me");
+        fs::create_dir_all(&valid_ext).expect("mkdir ext");
+        fs::create_dir_all(&sibling).expect("mkdir sibling");
+        fs::write(sibling.join("important.db"), b"keep").expect("write");
+
+        assert!(safe_remove_extension_dir(&root, "..").is_err());
+        assert!(safe_remove_extension_dir(&root, "../keep_me").is_err());
+        assert!(sibling.join("important.db").exists());
+
+        safe_remove_extension_dir(&root, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa").expect("remove ok");
+        assert!(!valid_ext.exists());
+    }
+
+    #[test]
+    fn install_unpacked_folder_in_place_does_not_delete_source() {
+        let tmp = TempDir::new().expect("tmp");
+        let ext_dir = tmp.path().join("my-ext");
+        fs::create_dir_all(&ext_dir).expect("mkdir");
+        fs::write(
+            ext_dir.join("manifest.json"),
+            br#"{"manifest_version": 3, "name": "My Ext", "version": "1.0.0"}"#,
+        )
+        .expect("write");
+
+        let summary = install_unpacked_folder(&ext_dir, tmp.path()).expect("in-place ok");
+        assert_eq!(summary.name, "My Ext");
+        assert!(ext_dir.join("manifest.json").exists());
     }
 }

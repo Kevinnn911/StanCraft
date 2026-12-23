@@ -168,59 +168,44 @@ export function ChromeOverlay({ snapshot, api }: ChromeOverlayProps): JSX.Elemen
   return (
     <div
       onClick={closeOverlay}
-      className="flex h-full w-full items-start justify-center bg-black/55 p-4 text-sc-fg"
+      className="flex h-full w-full items-start justify-center bg-sc-bg p-4 text-sc-fg"
     >
-      {/* 1. OMNIBOX DROPDOWN */}
+      {/* 1. OMNIBOX SUGGESTIONS DROPDOWN (typing focus stays in ChromeTop) */}
       {snapshot.overlay === "omnibox" ? (
         <div
           onClick={(e) => e.stopPropagation()}
           className="w-full max-w-2xl overflow-hidden rounded-md border border-sc-border-strong bg-sc-surface shadow-2xl"
         >
-          <div className="flex items-center gap-2 border-b border-sc-border px-3 py-2">
-            <Search className="h-3.5 w-3.5 text-sc-fg-muted" />
-            <input
-              autoFocus
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "ArrowDown") {
-                  e.preventDefault();
-                  setActiveIndex((p) =>
-                    suggestions.length === 0 ? 0 : (p + 1) % suggestions.length,
-                  );
-                } else if (e.key === "ArrowUp") {
-                  e.preventDefault();
-                  setActiveIndex((p) =>
-                    suggestions.length === 0
-                      ? 0
-                      : (p - 1 + suggestions.length) % suggestions.length,
-                  );
-                } else if (e.key === "Enter") {
-                  e.preventDefault();
-                  const sel = suggestions[activeIndex];
-                  void api.navigateOmnibox({
-                    windowId: snapshot.window_id,
-                    tabId: activeTab?.id,
-                    input: sel ? sel.url : query,
-                  });
-                }
-              }}
-              placeholder="Search Google or enter URL..."
-              className="w-full bg-transparent font-mono text-xs text-sc-fg focus:outline-none"
-            />
-            <Kbd>Esc</Kbd>
+          <div className="flex items-center justify-between gap-2 border-b border-sc-border px-3 py-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <Search className="h-3.5 w-3.5 shrink-0 text-sc-fg-muted" />
+              <span className="truncate font-mono text-xs text-sc-fg">
+                {query.trim() ? query : "Type in the address bar to search Google or enter a URL..."}
+              </span>
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <Kbd>Esc</Kbd>
+              <button
+                type="button"
+                aria-label="Close omnibox suggestions"
+                onClick={closeOverlay}
+                className="rounded p-0.5 text-sc-fg-muted hover:bg-sc-hover hover:text-sc-fg"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
           </div>
           <div className="max-h-80 overflow-y-auto py-1">
             {suggestions.length === 0 ? (
               <div className="px-4 py-3 text-xs text-sc-fg-muted">
-                Press Enter to search Google for &ldquo;{query}&rdquo;
+                Press Enter in the address bar to search Google for &ldquo;{query}&rdquo;
               </div>
             ) : (
               suggestions.map((s, idx) => (
                 <button
                   key={`${s.kind}-${s.url}-${idx}`}
                   type="button"
+                  onMouseEnter={() => setActiveIndex(idx)}
                   onClick={() =>
                     void api.navigateOmnibox({
                       windowId: snapshot.window_id,

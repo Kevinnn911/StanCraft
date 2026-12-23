@@ -156,17 +156,24 @@ pub fn create_profile(profiles_dir: &Path, slug: &str) -> CoreResult<ProfileInfo
 pub async fn send_single_instance_message(pipe_name: &str, msg: &SingleInstanceMessage) -> bool {
     use tokio::net::windows::named_pipe::ClientOptions;
 
-    let Ok(mut client) = ClientOptions::new().open(pipe_name) else {
-        return false;
-    };
     let Ok(payload) = serde_json::to_vec(msg) else {
         return false;
     };
-    if client.write_all(&payload).await.is_err() {
-        return false;
+    for _ in 0..20 {
+        match ClientOptions::new().open(pipe_name) {
+            Ok(mut client) => {
+                if client.write_all(&payload).await.is_ok() {
+                    let _ = client.flush().await;
+                    return true;
+                }
+                return false;
+            }
+            Err(_) => {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        }
     }
-    let _ = client.flush().await;
-    true
+    false
 }
 
 #[cfg(not(windows))]
@@ -175,8 +182,22 @@ pub async fn send_single_instance_message(_pipe_name: &str, _msg: &SingleInstanc
 }
 
 #[cfg(windows)]
-pub fn start_single_instance_server<F>(pipe_name: String, on_message: F)
-where
+pub fn bind_primary_instance_pipe(
+    pipe_name: &str,
+) -> Option<tokio::net::windows::named_pipe::NamedPipeServer> {
+    use tokio::net::windows::named_pipe::ServerOptions;
+    ServerOptions::new()
+        .first_pipe_instance(true)
+        .create(pipe_name)
+        .ok()
+}
+
+#[cfg(windows)]
+pub fn serve_primary_instance_pipe<F>(
+    first_server: tokio::net::windows::named_pipe::NamedPipeServer,
+    pipe_name: String,
+    on_message: F,
+) where
     F: Fn(SingleInstanceMessage) + Send + Sync + 'static,
 {
     use std::sync::Arc;
@@ -184,20 +205,20 @@ where
 
     let callback = Arc::new(on_message);
     tauri::async_runtime::spawn(async move {
-        let mut first_instance = true;
+        let mut current = Some(first_server);
         loop {
-            let server = match ServerOptions::new()
-                .first_pipe_instance(first_instance)
-                .create(&pipe_name)
-            {
-                Ok(s) => {
-                    first_instance = false;
-                    s
-                }
-                Err(_) => {
-                    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-                    continue;
-                }
+            let server = match current.take() {
+                Some(s) => s,
+                None => match ServerOptions::new()
+                    .first_pipe_instance(false)
+                    .create(&pipe_name)
+                {
+                    Ok(s) => s,
+                    Err(_) => {
+                        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                        continue;
+                    }
+                },
             };
 
             if server.connect().await.is_err() {
@@ -215,6 +236,16 @@ where
             });
         }
     });
+}
+
+#[cfg(windows)]
+pub fn start_single_instance_server<F>(pipe_name: String, on_message: F)
+where
+    F: Fn(SingleInstanceMessage) + Send + Sync + 'static,
+{
+    if let Some(first) = bind_primary_instance_pipe(&pipe_name) {
+        serve_primary_instance_pipe(first, pipe_name, on_message);
+    }
 }
 
 #[cfg(not(windows))]
@@ -271,5 +302,17 @@ mod tests {
             .expect("msg");
         assert_eq!(received.urls, vec!["https://www.google.com".to_string()]);
         assert!(received.focus);
+    }
+
+    #[tokio::test]
+    async fn bind_single_instance_pipe_fails_when_already_owned_by_primary() {
+        let pipe = format!(
+            r"\\.\pipe\beyondcraft-lock-{}",
+            uuid::Uuid::new_v4().simple()
+        );
+        let first = bind_primary_instance_pipe(&pipe);
+        assert!(first.is_some());
+        let second = bind_primary_instance_pipe(&pipe);
+        assert!(second.is_none());
     }
 }

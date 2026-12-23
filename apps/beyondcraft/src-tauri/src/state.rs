@@ -113,6 +113,7 @@ pub struct BrowserState {
     pub profile_dir: PathBuf,
     pub extensions_dir: PathBuf,
     pub is_incognito: bool,
+    pub bridge_token: String,
     pub env_spec: WebViewEnvSpec,
     pub db: Arc<BrowserDb>,
     pub shield: RwLock<ShieldEngine>,
@@ -127,18 +128,28 @@ pub struct BrowserState {
     pub closed_tabs: Mutex<Vec<ClosedTabEntry>>,
 }
 
+impl Drop for BrowserState {
+    fn drop(&mut self) {
+        if self.is_incognito && self.profile_dir.starts_with(std::env::temp_dir()) {
+            let _ = std::fs::remove_dir_all(&self.profile_dir);
+        }
+    }
+}
+
 impl BrowserState {
     pub fn new(
         paths: SuitePaths,
         profile_slug: String,
         is_incognito: bool,
     ) -> stancraft_core::error::CoreResult<Arc<Self>> {
-        let profile_dir = paths.profiles_dir.join(&profile_slug);
+        let profile_dir = if is_incognito {
+            std::env::temp_dir().join(format!("beyondcraft-incognito-{}", Uuid::new_v4().simple()))
+        } else {
+            paths.profiles_dir.join(&profile_slug)
+        };
         let extensions_dir = profile_dir.join("extensions");
-        if !is_incognito {
-            std::fs::create_dir_all(&profile_dir)?;
-            std::fs::create_dir_all(&extensions_dir)?;
-        }
+        std::fs::create_dir_all(&profile_dir)?;
+        std::fs::create_dir_all(&extensions_dir)?;
 
         let db = if is_incognito {
             Arc::new(BrowserDb::open_in_memory()?)
@@ -188,6 +199,7 @@ impl BrowserState {
 
         let shield = ShieldEngine::new_with_baseline(&paths.adblock_dir, &custom_rules);
         let env_spec = build_canonical_env_spec(&profile_dir, is_incognito);
+        let bridge_token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
 
         Ok(Arc::new(Self {
             paths,
@@ -195,6 +207,7 @@ impl BrowserState {
             profile_dir,
             extensions_dir,
             is_incognito,
+            bridge_token,
             env_spec,
             db,
             shield: RwLock::new(shield),
@@ -210,16 +223,15 @@ impl BrowserState {
         }))
     }
 
-    pub fn webview_url_for_tab(url: &str) -> WebviewUrl {
+    pub fn webview_url_for_tab(url: &str, window_id: &str) -> WebviewUrl {
         if let Some(page) = url.strip_prefix("beyondcraft://") {
-            let clean = page.trim_matches('/');
-            let route = if clean.is_empty() { "newtab" } else { clean };
-            return WebviewUrl::App(PathBuf::from(format!("index.html#/{route}")));
+            let route = crate::omnibox::validate_internal_page(page).unwrap_or_else(|_| "newtab".to_string());
+            return WebviewUrl::App(PathBuf::from(format!("index.html#/{route}?win={window_id}")));
         }
         if let Ok(parsed) = url::Url::parse(url) {
             return WebviewUrl::External(parsed);
         }
-        WebviewUrl::App(PathBuf::from("index.html#/newtab"))
+        WebviewUrl::App(PathBuf::from(format!("index.html#/newtab?win={window_id}")))
     }
 
     pub fn is_internal_url(url: &str) -> bool {
@@ -309,7 +321,7 @@ impl BrowserState {
     }
 
     pub fn sync_window_layout(&self, app: &AppHandle, window_id: &str) {
-        let (cfg, active_tab, split_tab, tab_order) = {
+        let (cfg, overlay_kind, active_tab, split_tab, tab_order) = {
             let windows = self.windows.lock().expect("windows");
             let Some(win) = windows.get(window_id) else {
                 return;
@@ -325,6 +337,7 @@ impl BrowserState {
                     split_ratio: win.split_ratio,
                     overlay_open: win.overlay != OverlayKind::None,
                 },
+                win.overlay.clone(),
                 win.active_tab_id.clone(),
                 win.split_tab_id.clone(),
                 win.tab_order.clone(),
@@ -373,14 +386,16 @@ impl BrowserState {
             }
         }
 
-        // 4. Overlay surface (guaranteed zero HWND airspace clipping)
+        // 4. Overlay surface (guaranteed zero HWND airspace clipping; keep typing focus in ChromeTop for Omnibox)
         if let Some(ov_wv) = app.get_webview(&format!("{window_id}-overlay")) {
             if let Some(rect) = computed.overlay {
                 let _ = ov_wv.set_position(LogicalPosition::new(rect.x, rect.y));
                 let _ = ov_wv.set_size(LogicalSize::new(rect.width, rect.height));
                 set_webview_visible(&ov_wv, true);
                 raise_overlay_webview(&ov_wv);
-                let _ = ov_wv.set_focus();
+                if overlay_kind != OverlayKind::Omnibox {
+                    let _ = ov_wv.set_focus();
+                }
             } else {
                 set_webview_visible(&ov_wv, false);
             }
@@ -564,7 +579,7 @@ impl BrowserState {
             url.to_string()
         };
 
-        let wv_url = Self::webview_url_for_tab(url);
+        let wv_url = Self::webview_url_for_tab(url, window_id);
         let builder = configure_webview_builder(
             tauri::webview::WebviewBuilder::new(&tid, wv_url),
             &self.env_spec,
@@ -780,5 +795,37 @@ impl BrowserState {
             }
         }
         count
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use stancraft_core::paths::resolve_suite_paths;
+    use tempfile::TempDir;
+
+    #[test]
+    fn incognito_state_uses_isolated_temp_dir_not_default_profile() {
+        let suite = TempDir::new().expect("suite");
+        let appdata = TempDir::new().expect("appdata");
+        let paths = resolve_suite_paths(suite.path(), appdata.path()).expect("paths");
+        let default_profile = paths.profiles_dir.join("default");
+
+        let st = BrowserState::new(paths, "default".to_string(), true).expect("incognito state");
+        assert!(st.is_incognito);
+        assert_ne!(st.profile_dir, default_profile);
+        assert!(!st.env_spec.data_directory.starts_with(&default_profile));
+        assert!(!st.extensions_dir.starts_with(&default_profile));
+    }
+
+    #[test]
+    fn internal_webview_url_scopes_window_id() {
+        let url = BrowserState::webview_url_for_tab("beyondcraft://settings", "win-abc");
+        match url {
+            WebviewUrl::App(p) => {
+                assert_eq!(p.to_string_lossy(), "index.html#/settings?win=win-abc");
+            }
+            _ => panic!("expected App URL"),
+        }
     }
 }

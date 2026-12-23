@@ -55,11 +55,65 @@ pub fn configure_webview_builder<R: Runtime>(
     builder
 }
 
-const KEY_BRIDGE_INIT_SCRIPT: &str = r#"
-(function() {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BridgeMessage {
+    Shortcut(String),
+    UserscriptKvSet {
+        script_id: String,
+        key: String,
+        value: String,
+    },
+    UserscriptKvDelete {
+        script_id: String,
+        key: String,
+    },
+}
+
+pub fn validate_bridge_message(raw: &str, expected_token: &str) -> Option<BridgeMessage> {
+    if expected_token.is_empty() {
+        return None;
+    }
+    let msg: serde_json::Value = serde_json::from_str(raw).ok()?;
+    let token = msg.get("token")?.as_str()?;
+    if token.len() != expected_token.len() {
+        return None;
+    }
+    let mut diff = 0u8;
+    for (a, b) in token.bytes().zip(expected_token.bytes()) {
+        diff |= a ^ b;
+    }
+    if diff != 0 {
+        return None;
+    }
+
+    match msg.get("type")?.as_str()? {
+        "shortcut" => Some(BridgeMessage::Shortcut(
+            msg.get("action")?.as_str()?.to_string(),
+        )),
+        "userscript_kv_set" => Some(BridgeMessage::UserscriptKvSet {
+            script_id: msg.get("script_id")?.as_str()?.to_string(),
+            key: msg.get("key")?.as_str()?.to_string(),
+            value: msg.get("value")?.as_str()?.to_string(),
+        }),
+        "userscript_kv_delete" => Some(BridgeMessage::UserscriptKvDelete {
+            script_id: msg.get("script_id")?.as_str()?.to_string(),
+            key: msg.get("key")?.as_str()?.to_string(),
+        }),
+        _ => None,
+    }
+}
+
+#[cfg(windows)]
+fn build_key_bridge_init_script(bridge_token: &str) -> String {
+    let token_json = serde_json::to_string(bridge_token).unwrap_or_else(|_| "\"\"".to_string());
+    format!(
+        r#"
+(function() {{
   if (window.__beyondcraftKeyBridgeInstalled) return;
   window.__beyondcraftKeyBridgeInstalled = true;
-  window.addEventListener("keydown", function(e) {
+  const __bcBridgeToken = {token_json};
+  window.addEventListener("keydown", function(e) {{
+    if (!e.isTrusted) return;
     const key = e.key;
     const lower = (key || "").toLowerCase();
     const ctrl = e.ctrlKey && !e.altKey;
@@ -86,15 +140,21 @@ const KEY_BRIDGE_INIT_SCRIPT: &str = r#"
     else if (e.altKey && key === "ArrowLeft") action = "go_back";
     else if (e.altKey && key === "ArrowRight") action = "go_forward";
 
-    if (action) {
+    if (action) {{
       e.preventDefault();
-      try {
-        window.chrome?.webview?.postMessage(JSON.stringify({ type: "shortcut", action: action }));
-      } catch (_) {}
-    }
-  }, true);
-})();
-"#;
+      try {{
+        window.chrome?.webview?.postMessage(JSON.stringify({{
+          type: "shortcut",
+          token: __bcBridgeToken,
+          action: action
+        }}));
+      }} catch (_) {{}}
+    }}
+  }}, true);
+}})();
+"#
+    )
+}
 
 #[cfg(windows)]
 fn resource_context_to_str(
@@ -127,29 +187,8 @@ pub fn set_webview_visible(webview: &Webview, visible: bool) {
 #[cfg(not(windows))]
 pub fn set_webview_visible(_webview: &Webview, _visible: bool) {}
 
-#[cfg(windows)]
-pub fn raise_overlay_webview(webview: &Webview) {
-    use windows::Win32::UI::WindowsAndMessaging::{
-        SetWindowPos, HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    };
-    let _ = webview.with_webview(|platform_wv| unsafe {
-        let controller = platform_wv.controller();
-        let mut parent_hwnd = windows::Win32::Foundation::HWND::default();
-        if controller.ParentWindow(&mut parent_hwnd).is_ok() {
-            let _ = SetWindowPos(
-                parent_hwnd,
-                Some(HWND_TOP),
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-            );
-        }
-    });
-}
-
-#[cfg(not(windows))]
+/// Overlay visibility is coordinated by yielding active tab webviews in `sync_window_layout`,
+/// so we intentionally avoid mutating the top-level OS window z-order via `ParentWindow`.
 pub fn raise_overlay_webview(_webview: &Webview) {}
 
 #[cfg(windows)]
@@ -612,8 +651,8 @@ pub fn attach_tab_com_hooks(
             return;
         };
 
-        // 1. Key-bridge init script on every document created
-        let script_h = HSTRING::from(KEY_BRIDGE_INIT_SCRIPT);
+        // 1. Authenticated key-bridge init script on every document created
+        let script_h = HSTRING::from(build_key_bridge_init_script(&state.bridge_token));
         let init_handler =
             AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(|_, _| Ok(())));
         let _ = core.AddScriptToExecuteOnDocumentCreated(&script_h, &init_handler);
@@ -758,13 +797,18 @@ pub fn attach_tab_com_hooks(
                         }
                     }
 
-                    // Inject matching enabled Userscripts (safe GM_* APIs)
+                    // Inject matching enabled Userscripts (safe GM_* APIs authenticated with per-session token)
                     if let (Ok(scripts), Some(wv)) = (st.db.list_userscripts(), &wv_opt) {
                         for script in scripts.into_iter().filter(|s| s.enabled) {
                             let parsed = parse_userscript_header(&script.source_code);
                             if url_matches_userscript(&parsed, &current_url) {
                                 let kv = st.db.get_userscript_kv(&script.id).unwrap_or_default();
-                                let wrapped = build_injected_userscript_js(&script.id, &parsed, &kv);
+                                let wrapped = build_injected_userscript_js(
+                                    &script.id,
+                                    &parsed,
+                                    &kv,
+                                    &st.bridge_token,
+                                );
                                 let h = HSTRING::from(&wrapped);
                                 let cb = ExecuteScriptCompletedHandler::create(Box::new(|_, _| Ok(())));
                                 let _ = wv.ExecuteScript(&h, &cb);
@@ -1062,7 +1106,7 @@ pub fn attach_tab_com_hooks(
             let _ = core4.add_DownloadStarting(&handler, &mut token);
         }
 
-        // 11. WebMessageReceived -> Keyboard shortcut bridge + Scoped Userscript KV persistence
+        // 11. WebMessageReceived -> Token-authenticated shortcut bridge + origin-verified Userscript KV
         {
             let st = Arc::clone(&state);
             let app_c = app.clone();
@@ -1074,26 +1118,63 @@ pub fn attach_tab_com_hooks(
                     let mut raw_pw = PWSTR::null();
                     if args.TryGetWebMessageAsString(&mut raw_pw).is_ok() {
                         let raw = take_pwstr(raw_pw);
-                        if let Ok(msg) = serde_json::from_str::<serde_json::Value>(&raw) {
-                            let kind = msg.get("type").and_then(|v| v.as_str()).unwrap_or("");
-                            if kind == "shortcut" {
-                                if let Some(act) = msg.get("action").and_then(|v| v.as_str()) {
-                                    handle_webview_shortcut(&st, &app_c, &wid, &tid, act);
+                        let Some(msg) = validate_bridge_message(&raw, &st.bridge_token) else {
+                            return Ok(());
+                        };
+                        match msg {
+                            BridgeMessage::Shortcut(act) => {
+                                handle_webview_shortcut(&st, &app_c, &wid, &tid, &act);
+                            }
+                            BridgeMessage::UserscriptKvSet {
+                                script_id,
+                                key,
+                                value,
+                            } => {
+                                let current_url = st
+                                    .tabs
+                                    .lock()
+                                    .ok()
+                                    .and_then(|m| m.get(&tid).map(|t| t.snapshot.url.clone()))
+                                    .unwrap_or_default();
+                                let allowed = st
+                                    .db
+                                    .list_userscripts()
+                                    .ok()
+                                    .and_then(|list| {
+                                        list.into_iter()
+                                            .find(|s| s.id == script_id && s.enabled)
+                                    })
+                                    .map(|s| {
+                                        let parsed = parse_userscript_header(&s.source_code);
+                                        url_matches_userscript(&parsed, &current_url)
+                                    })
+                                    .unwrap_or(false);
+                                if allowed {
+                                    let _ = st.db.set_userscript_kv(&script_id, &key, &value);
                                 }
-                            } else if kind == "userscript_kv_set" {
-                                if let (Some(sid), Some(k), Some(v)) = (
-                                    msg.get("script_id").and_then(|x| x.as_str()),
-                                    msg.get("key").and_then(|x| x.as_str()),
-                                    msg.get("value").and_then(|x| x.as_str()),
-                                ) {
-                                    let _ = st.db.set_userscript_kv(sid, k, v);
-                                }
-                            } else if kind == "userscript_kv_delete" {
-                                if let (Some(sid), Some(k)) = (
-                                    msg.get("script_id").and_then(|x| x.as_str()),
-                                    msg.get("key").and_then(|x| x.as_str()),
-                                ) {
-                                    let _ = st.db.delete_userscript_kv(sid, k);
+                            }
+                            BridgeMessage::UserscriptKvDelete { script_id, key } => {
+                                let current_url = st
+                                    .tabs
+                                    .lock()
+                                    .ok()
+                                    .and_then(|m| m.get(&tid).map(|t| t.snapshot.url.clone()))
+                                    .unwrap_or_default();
+                                let allowed = st
+                                    .db
+                                    .list_userscripts()
+                                    .ok()
+                                    .and_then(|list| {
+                                        list.into_iter()
+                                            .find(|s| s.id == script_id && s.enabled)
+                                    })
+                                    .map(|s| {
+                                        let parsed = parse_userscript_header(&s.source_code);
+                                        url_matches_userscript(&parsed, &current_url)
+                                    })
+                                    .unwrap_or(false);
+                                if allowed {
+                                    let _ = st.db.delete_userscript_kv(&script_id, &key);
                                 }
                             }
                         }
@@ -1136,5 +1217,21 @@ mod tests {
         assert_eq!(top_spec.data_directory, profile_dir.join("webview2"));
         assert!(top_spec.user_agent.contains("Chrome/"));
         assert!(!top_spec.user_agent.contains("Edg/"));
+    }
+
+    #[test]
+    fn bridge_rejects_forged_unauthenticated_messages_and_accepts_valid_token() {
+        let secret = "session-secret-token-xyz";
+        let forged = r#"{"type":"shortcut","action":"new_window"}"#;
+        assert!(validate_bridge_message(forged, secret).is_none());
+
+        let wrong = r#"{"type":"shortcut","token":"wrong","action":"new_window"}"#;
+        assert!(validate_bridge_message(wrong, secret).is_none());
+
+        let valid = r#"{"type":"shortcut","token":"session-secret-token-xyz","action":"new_tab"}"#;
+        assert!(matches!(
+            validate_bridge_message(valid, secret),
+            Some(BridgeMessage::Shortcut(ref a)) if a == "new_tab"
+        ));
     }
 }
