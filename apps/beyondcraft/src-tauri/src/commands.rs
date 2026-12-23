@@ -6,7 +6,9 @@ use crate::extensions::{
     list_installed_extensions, parse_userscript_header, safe_remove_extension_dir,
     ExtensionManifestSummary,
 };
-use crate::hibernation::{purge_process_tree_working_set, BrowserMemorySnapshot};
+use crate::hibernation::{
+    enforce_process_tree_ram_cap, purge_process_tree_working_set, BrowserMemorySnapshot,
+};
 use crate::importer::{
     detect_local_browsers, import_bookmarks_from_file, DetectedBrowserProfile, ImportSummary,
 };
@@ -1074,6 +1076,8 @@ pub struct UpdateBrowserSettingsInput {
     pub google_suggest_enabled: Option<bool>,
     pub memory_profile: Option<MemoryProfile>,
     pub eco_mode: Option<bool>,
+    pub max_tabs_per_window: Option<usize>,
+    pub max_ram_budget_mb: Option<u64>,
     pub suite_config: Option<SuiteConfig>,
 }
 
@@ -1113,12 +1117,27 @@ pub fn update_browser_settings(
         let _ = state.db.set_setting("memory_profile", profile.as_str());
         let _ = state.db.set_setting(
             "eco_mode",
-            if profile == MemoryProfile::UltraLite {
+            if matches!(profile, MemoryProfile::UltraLite | MemoryProfile::EcoCpu) {
                 "true"
             } else {
                 "false"
             },
         );
+    }
+    if let Some(max_tabs) = input.max_tabs_per_window {
+        let clamped = max_tabs.min(50);
+        state.max_tabs_per_window.store(clamped, Ordering::Relaxed);
+        let _ = state
+            .db
+            .set_setting("max_tabs_per_window", &clamped.to_string());
+    }
+    if let Some(budget) = input.max_ram_budget_mb {
+        let clamped = if budget == 0 { 0 } else { budget.clamp(50, 512) };
+        state.max_ram_budget_mb.store(clamped, Ordering::Relaxed);
+        let _ = state
+            .db
+            .set_setting("max_ram_budget_mb", &clamped.to_string());
+        let _ = enforce_process_tree_ram_cap(clamped);
     }
     if let Some(cfg) = input.suite_config {
         save_config(&state.paths.config_path, &cfg).map_err(|e| e.to_string())?;
@@ -1127,6 +1146,22 @@ pub fn update_browser_settings(
     if let Ok(wid) = resolve_window_id(&state, input.window_id) {
         state.emit_window_state(&app, &wid);
     }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn dismiss_window_notice(
+    app: AppHandle,
+    state: State<'_, Arc<BrowserState>>,
+    window_id: Option<String>,
+) -> Result<(), String> {
+    let wid = resolve_window_id(&state, window_id)?;
+    if let Ok(mut wins) = state.windows.lock() {
+        if let Some(w) = wins.get_mut(&wid) {
+            w.notice = None;
+        }
+    }
+    state.emit_window_state(&app, &wid);
     Ok(())
 }
 

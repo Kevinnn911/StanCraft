@@ -211,7 +211,9 @@ export function ChromeSidebar({
         {/* Vertical Tabs */}
         <div className="mb-1 flex items-center justify-between px-1">
           <span className="font-mono text-2xs uppercase tracking-wider text-sc-fg-muted">
-            Tabs ({regularTabs.length})
+            {snapshot.max_tabs_per_window > 0
+              ? `Tabs (${snapshot.tabs.length}/${snapshot.max_tabs_per_window})`
+              : `Tabs (${regularTabs.length})`}
           </span>
           <button
             type="button"
@@ -230,13 +232,22 @@ export function ChromeSidebar({
               <div
                 key={tab.id}
                 onClick={() => void api.activateTab(snapshot.window_id, tab.id)}
-                className={`group flex cursor-pointer items-center gap-1.5 rounded px-2 py-1.5 text-xs transition-colors ${
+                className={`group flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1.5 text-xs transition-all duration-150 ${
                   isActive
                     ? "bg-sc-active font-medium text-sc-fg"
                     : "text-sc-fg-secondary hover:bg-sc-hover hover:text-sc-fg"
-                } ${tab.is_hibernated ? "opacity-60" : ""}`}
+                } ${tab.is_hibernated ? "opacity-65" : ""}`}
               >
-                <Globe className="h-3 w-3 shrink-0" />
+                {tab.favicon_url ? (
+                  <img
+                    src={tab.favicon_url}
+                    alt=""
+                    loading="lazy"
+                    className="h-3.5 w-3.5 shrink-0 rounded-sm object-contain"
+                  />
+                ) : (
+                  <Globe className="h-3 w-3 shrink-0" />
+                )}
                 <span className="min-w-0 flex-1 truncate">{tab.title || "New Tab"}</span>
                 {tab.is_hibernated ? (
                   <span className="font-mono text-2xs text-sc-warn">zZ</span>

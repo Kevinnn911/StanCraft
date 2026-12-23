@@ -14,6 +14,20 @@ const TIMEOUT_OPTIONS = [
   { secs: 0, label: "Never" },
 ];
 
+const RAM_CEILING_OPTIONS = [
+  { mb: 60, label: "60 MB (Extreme)" },
+  { mb: 70, label: "70 MB (Default)" },
+  { mb: 100, label: "100 MB" },
+  { mb: 0, label: "Uncapped" },
+];
+
+const MAX_TABS_OPTIONS = [
+  { count: 5, label: "5 Tabs" },
+  { count: 10, label: "10 Tabs (Default)" },
+  { count: 20, label: "20 Tabs" },
+  { count: 0, label: "Unlimited" },
+];
+
 const MEMORY_PROFILES: {
   id: MemoryProfile;
   title: string;
@@ -22,9 +36,15 @@ const MEMORY_PROFILES: {
 }[] = [
   {
     id: "ultra_lite",
-    title: "Ultra-Lite (Default)",
-    subtitle: "Lowest RAM (<80 MB)",
-    details: "V8 96 MB heap cap + lite-mode, Eco GPU off, 1 renderer process, 30s auto-sleep.",
+    title: "Smooth 70 MB (Default)",
+    subtitle: "GPU-Capped + Kernel Guard",
+    details: "Hardware GPU (16 MB cap) + V8 64 MB lite-mode, 1 renderer, instant 0 MB background discard.",
+  },
+  {
+    id: "eco_cpu",
+    title: "Eco CPU-Only",
+    subtitle: "Minimum Idle RAM",
+    details: "Disables GPU compositing (--disable-gpu) for older GPUs and ultra-low idle RAM.",
   },
   {
     id: "balanced",
@@ -75,9 +95,14 @@ export function PerformancePage({
 
         <div className="grid grid-cols-2 gap-3 font-mono sm:grid-cols-4">
           <Card className="p-3.5">
-            <div className="text-2xs text-sc-fg-muted">Total Browser RAM</div>
+            <div className="flex items-center justify-between text-2xs text-sc-fg-muted">
+              <span>Total Browser RAM</span>
+              {snapshot.max_ram_budget_mb > 0 ? <Badge tone="ok">Kernel Cap</Badge> : null}
+            </div>
             <div className="mt-1 text-lg font-semibold">
-              {formatRam(snapshot.memory.total_memory_bytes)}
+              {snapshot.max_ram_budget_mb > 0
+                ? `${formatRam(snapshot.memory.total_memory_bytes)} / ${snapshot.max_ram_budget_mb} MB`
+                : formatRam(snapshot.memory.total_memory_bytes)}
             </div>
           </Card>
           <Card className="p-3.5">
@@ -99,8 +124,72 @@ export function PerformancePage({
           </Card>
         </div>
 
-        <Card className="p-4">
+        <Card className="space-y-4 p-4">
+          {/* Hard Kernel RAM Ceiling (Instant Live Enforcement) */}
           <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="text-xs font-semibold">
+                Hard Kernel RAM Ceiling (Windows NT Working-Set Governor)
+              </div>
+              <div className="text-2xs text-sc-fg-muted">
+                Enforces an OS-level physical RAM envelope across all processes immediately without restart or tab crashes.
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {RAM_CEILING_OPTIONS.map((opt) => (
+                <button
+                  key={opt.mb}
+                  type="button"
+                  onClick={() =>
+                    void api.updateBrowserSettings({
+                      windowId: snapshot.window_id,
+                      maxRamBudgetMb: opt.mb,
+                    })
+                  }
+                  className={`rounded border px-2.5 py-1 font-mono text-2xs transition-colors ${
+                    snapshot.max_ram_budget_mb === opt.mb
+                      ? "border-sc-accent-bg bg-sc-accent-bg font-medium text-sc-accent-fg"
+                      : "border-sc-border bg-sc-bg text-sc-fg-secondary hover:border-sc-border-strong"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Max Tabs Budget */}
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-sc-border pt-3">
+            <div>
+              <div className="text-xs font-semibold">Max Tabs per Window (Smart LRU Auto-Archive)</div>
+              <div className="text-2xs text-sc-fg-muted">
+                When the limit is reached, opening a new tab automatically archives the oldest sleeping tab to Ctrl+Shift+T.
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {MAX_TABS_OPTIONS.map((opt) => (
+                <button
+                  key={opt.count}
+                  type="button"
+                  onClick={() =>
+                    void api.updateBrowserSettings({
+                      windowId: snapshot.window_id,
+                      maxTabsPerWindow: opt.count,
+                    })
+                  }
+                  className={`rounded border px-2.5 py-1 font-mono text-2xs transition-colors ${
+                    snapshot.max_tabs_per_window === opt.count
+                      ? "border-sc-accent-bg bg-sc-accent-bg font-medium text-sc-accent-fg"
+                      : "border-sc-border bg-sc-bg text-sc-fg-secondary hover:border-sc-border-strong"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-sc-border pt-3">
             <div className="flex items-center gap-2">
               <Cpu className="h-4 w-4" />
               <div>
@@ -110,7 +199,7 @@ export function PerformancePage({
                 </div>
               </div>
             </div>
-            <div className="flex gap-1.5">
+            <div className="flex flex-wrap gap-1.5">
               {TIMEOUT_OPTIONS.map((opt) => (
                 <button
                   key={opt.secs}
@@ -133,14 +222,14 @@ export function PerformancePage({
             </div>
           </div>
 
-          <div className="mt-4 border-t border-sc-border pt-3">
+          <div className="border-t border-sc-border pt-3">
             <div className="mb-2.5">
               <div className="text-xs font-semibold">Engine Memory Profile (restart to apply Chromium flags)</div>
               <div className="text-2xs text-sc-fg-muted">
                 Choose the RAM vs GPU acceleration balance for WebView2 renderer and V8 heap limits.
               </div>
             </div>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               {MEMORY_PROFILES.map((profile) => {
                 const selected = snapshot.memory_profile === profile.id;
                 return (

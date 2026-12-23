@@ -74,20 +74,25 @@ const snapshot: BrowserWindowSnapshot = {
     last_updated: null,
   },
   memory: {
-    total_memory_bytes: 84 * 1024 * 1024,
-    host_memory_bytes: 24 * 1024 * 1024,
-    webview_memory_bytes: 60 * 1024 * 1024,
+    total_memory_bytes: 48 * 1024 * 1024,
+    host_memory_bytes: 3 * 1024 * 1024,
+    webview_memory_bytes: 45 * 1024 * 1024,
     webview_process_count: 2,
     active_tabs: 1,
     hibernated_tabs: 1,
     total_tabs: 2,
     estimated_saved_bytes: 95 * 1024 * 1024,
+    max_ram_budget_mb: 70,
+    governor_active: true,
   },
   default_search_engine: "google",
   hibernation_timeout_secs: 30,
   google_suggest_enabled: true,
   memory_profile: "ultra_lite",
   eco_mode: true,
+  max_tabs_per_window: 10,
+  max_ram_budget_mb: 70,
+  notice: null,
 };
 
 function makeApi(): BeyondCraftApi {
@@ -178,6 +183,7 @@ function makeApi(): BeyondCraftApi {
     ]),
     importBookmarks: vi.fn().mockResolvedValue({ folders_imported: 2, bookmarks_imported: 12 }),
     updateBrowserSettings: vi.fn().mockResolvedValue(undefined),
+    dismissWindowNotice: vi.fn().mockResolvedValue(undefined),
     windowMinimize: vi.fn().mockResolvedValue(undefined),
     windowToggleMaximize: vi.fn().mockResolvedValue(undefined),
     windowClose: vi.fn().mockResolvedValue(undefined),
@@ -212,7 +218,7 @@ describe("BeyondCraft Internal Pages", () => {
     expect(screen.getByRole("button", { name: /Save Userscript/i })).toBeInTheDocument();
   });
 
-  it("PerformancePage triggers hibernateAllIdleTabs and switches Memory Profile", () => {
+  it("PerformancePage triggers hibernateAllIdleTabs and switches Memory Profile, RAM cap, and Max Tabs", () => {
     const api = makeApi();
     render(<PerformancePage snapshot={snapshot} api={api} />);
 
@@ -223,6 +229,18 @@ describe("BeyondCraft Internal Pages", () => {
     expect(api.updateBrowserSettings).toHaveBeenCalledWith({
       windowId: "win-1",
       memoryProfile: "balanced",
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /60 MB \(Extreme\)/i }));
+    expect(api.updateBrowserSettings).toHaveBeenCalledWith({
+      windowId: "win-1",
+      maxRamBudgetMb: 60,
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /5 Tabs/i }));
+    expect(api.updateBrowserSettings).toHaveBeenCalledWith({
+      windowId: "win-1",
+      maxTabsPerWindow: 5,
     });
   });
 

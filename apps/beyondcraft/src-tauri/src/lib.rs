@@ -174,22 +174,53 @@ pub fn run() {
                 });
             }
 
-            // Start native tab auto-hibernation + periodic working-set trim scheduler (every 30s)
+            // Start Closed-Loop 70 MB Kernel RAM Governor (every 2s) + Auto-Hibernation scheduler
             let st_hib = Arc::clone(&state_for_setup);
             let app_hib = handle.clone();
             let init_wid = first_wid.clone();
             tauri::async_runtime::spawn(async move {
-                // Trim cold startup pages 2s after boot so idle RAM immediately settles well below 100 MB
-                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-                let _ = crate::hibernation::purge_process_tree_working_set();
+                // Engage Kernel Working-Set Envelope 1.5s after boot so cold startup stays <= 70 MB
+                tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+                let init_budget = st_hib
+                    .max_ram_budget_mb
+                    .load(std::sync::atomic::Ordering::Relaxed);
+                if init_budget > 0 {
+                    let _ = crate::hibernation::enforce_process_tree_ram_cap(init_budget);
+                }
                 st_hib.emit_window_state(&app_hib, &init_wid);
 
-                let mut interval = tokio::time::interval(std::time::Duration::from_secs(30));
+                let mut interval = tokio::time::interval(std::time::Duration::from_secs(2));
                 interval.tick().await;
+                let mut tick_count = 0u64;
                 loop {
                     interval.tick().await;
-                    let _ = st_hib.run_auto_hibernation(&app_hib, false);
-                    let _ = crate::hibernation::purge_process_tree_working_set();
+                    tick_count += 1;
+
+                    if st_hib
+                        .is_minimized
+                        .load(std::sync::atomic::Ordering::Relaxed)
+                    {
+                        continue;
+                    }
+
+                    let budget_mb = st_hib
+                        .max_ram_budget_mb
+                        .load(std::sync::atomic::Ordering::Relaxed);
+                    if budget_mb > 0 {
+                        let rep = crate::hibernation::enforce_process_tree_ram_cap(budget_mb);
+                        let high_water = budget_mb.saturating_sub(8) * 1024 * 1024;
+                        if rep.total_private_bytes >= high_water {
+                            let discarded = st_hib.run_auto_hibernation(&app_hib, true);
+                            if discarded > 0 {
+                                let _ = crate::hibernation::enforce_process_tree_ram_cap(budget_mb);
+                            }
+                        }
+                    }
+
+                    // Time-based hibernation check every 30s (15 * 2s)
+                    if tick_count.is_multiple_of(15) {
+                        let _ = st_hib.run_auto_hibernation(&app_hib, false);
+                    }
                 }
             });
 
@@ -248,6 +279,7 @@ pub fn run() {
             commands::detect_importable_browsers,
             commands::import_bookmarks,
             commands::update_browser_settings,
+            commands::dismiss_window_notice,
             commands::browser_window_minimize,
             commands::browser_window_toggle_maximize,
             commands::browser_window_close,

@@ -14,7 +14,9 @@ use uuid::Uuid;
 pub const CLEAN_CHROMIUM_USER_AGENT: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36";
 
-pub const ULTRA_LITE_ADDITIONAL_ARGS: &str = r#"--enable-low-end-device-mode --force-gpu-mem-available-mb=32 --num-raster-threads=1 --process-per-site --renderer-process-limit=1 --js-flags="--lite-mode --max-old-space-size=96" --v8-cache-options=none --disk-cache-size=52428800 --media-cache-size=33554432 --disable-site-isolation-trials --enable-aggressive-domstorage-flushing --disable-accelerated-2d-canvas --disable-gpu --disable-gpu-compositing --disable-gpu-shader-disk-cache --gpu-program-cache-size-kb=1024 --disable-crash-reporter --disable-breakpad --disable-background-networking --disable-component-update --disable-domain-reliability --disable-sync --no-pings --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,msEdgeSidebarV2,OptimizationHints,Translate,MediaRouter,CalculateNativeWinOcclusion,Prerender2,BackForwardCache,AutofillServerCommunication,HeavyAdPrivacyMitigations,InterestFeedContentSuggestions,LensStandalone,MetricsReporting,PasswordLeakDetection,PreloadMediaEngagementData,PrivacySandboxAdsAPIsOverride,SparseProfileCache,SubresourceWebBundles"#;
+pub const ULTRA_LITE_ADDITIONAL_ARGS: &str = r#"--enable-low-end-device-mode --force-gpu-mem-available-mb=16 --num-raster-threads=1 --process-per-site --renderer-process-limit=1 --js-flags="--lite-mode --max-old-space-size=64 --max-semi-space-size=2" --v8-cache-options=none --disk-cache-size=33554432 --media-cache-size=16777216 --disable-site-isolation-trials --enable-aggressive-domstorage-flushing --disable-gpu-shader-disk-cache --gpu-program-cache-size-kb=1024 --disable-crash-reporter --disable-breakpad --disable-background-networking --disable-component-update --disable-domain-reliability --disable-sync --no-pings --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,msEdgeSidebarV2,OptimizationHints,Translate,MediaRouter,CalculateNativeWinOcclusion,Prerender2,BackForwardCache,AutofillServerCommunication,HeavyAdPrivacyMitigations,InterestFeedContentSuggestions,LensStandalone,MetricsReporting,PasswordLeakDetection,PreloadMediaEngagementData,PrivacySandboxAdsAPIsOverride,SparseProfileCache,SubresourceWebBundles"#;
+
+pub const ECO_CPU_ADDITIONAL_ARGS: &str = r#"--enable-low-end-device-mode --force-gpu-mem-available-mb=16 --num-raster-threads=1 --process-per-site --renderer-process-limit=1 --js-flags="--lite-mode --max-old-space-size=64 --max-semi-space-size=2" --v8-cache-options=none --disk-cache-size=33554432 --media-cache-size=16777216 --disable-site-isolation-trials --enable-aggressive-domstorage-flushing --disable-accelerated-2d-canvas --disable-gpu --disable-gpu-compositing --disable-gpu-shader-disk-cache --gpu-program-cache-size-kb=1024 --disable-crash-reporter --disable-breakpad --disable-background-networking --disable-component-update --disable-domain-reliability --disable-sync --no-pings --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,msEdgeSidebarV2,OptimizationHints,Translate,MediaRouter,CalculateNativeWinOcclusion,Prerender2,BackForwardCache,AutofillServerCommunication,HeavyAdPrivacyMitigations,InterestFeedContentSuggestions,LensStandalone,MetricsReporting,PasswordLeakDetection,PreloadMediaEngagementData,PrivacySandboxAdsAPIsOverride,SparseProfileCache,SubresourceWebBundles"#;
 
 pub const BALANCED_ADDITIONAL_ARGS: &str = r#"--enable-low-end-device-mode --force-gpu-mem-available-mb=32 --num-raster-threads=1 --process-per-site --renderer-process-limit=2 --js-flags="--optimize-for-size --max-old-space-size=192" --disk-cache-size=104857600 --media-cache-size=67108864 --enable-aggressive-domstorage-flushing --disable-gpu-shader-disk-cache --gpu-program-cache-size-kb=1024 --disable-crash-reporter --disable-breakpad --disable-background-networking --disable-component-update --disable-domain-reliability --disable-sync --no-pings --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,msEdgeSidebarV2,OptimizationHints,Translate,MediaRouter,CalculateNativeWinOcclusion,Prerender2,BackForwardCache"#;
 
@@ -26,6 +28,7 @@ pub const PERFORMANCE_ADDITIONAL_ARGS: &str =
 pub enum MemoryProfile {
     #[default]
     UltraLite,
+    EcoCpu,
     Balanced,
     Performance,
 }
@@ -34,6 +37,7 @@ impl MemoryProfile {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::UltraLite => "ultra_lite",
+            Self::EcoCpu => "eco_cpu",
             Self::Balanced => "balanced",
             Self::Performance => "performance",
         }
@@ -41,7 +45,8 @@ impl MemoryProfile {
 
     pub fn from_setting(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
-            "ultra_lite" | "ultralite" | "eco" => Some(Self::UltraLite),
+            "ultra_lite" | "ultralite" | "eco" | "smooth_70" => Some(Self::UltraLite),
+            "eco_cpu" | "ecocpu" | "cpu_only" => Some(Self::EcoCpu),
             "balanced" => Some(Self::Balanced),
             "performance" | "perf" => Some(Self::Performance),
             _ => None,
@@ -50,7 +55,7 @@ impl MemoryProfile {
 
     pub fn default_hibernation_timeout_secs(self) -> u64 {
         match self {
-            Self::UltraLite => 30,
+            Self::UltraLite | Self::EcoCpu => 30,
             Self::Balanced => 60,
             Self::Performance => 300,
         }
@@ -115,6 +120,7 @@ pub fn build_canonical_env_spec_for_profile(
 ) -> WebViewEnvSpec {
     let additional_browser_args = match profile {
         MemoryProfile::UltraLite => ULTRA_LITE_ADDITIONAL_ARGS,
+        MemoryProfile::EcoCpu => ECO_CPU_ADDITIONAL_ARGS,
         MemoryProfile::Balanced => BALANCED_ADDITIONAL_ARGS,
         MemoryProfile::Performance => PERFORMANCE_ADDITIONAL_ARGS,
     }
@@ -480,6 +486,38 @@ pub fn find_in_tab_webview(webview: &Webview, query: &str, backwards: bool) {
 
 #[cfg(not(windows))]
 pub fn find_in_tab_webview(_webview: &Webview, _query: &str, _backwards: bool) {}
+
+/// Non-blockingly captures `window.scrollY` before deep-discarding a background tab so
+/// waking the tab later restores the exact reading position seamlessly.
+#[cfg(windows)]
+pub fn capture_tab_scroll_y(webview: &Webview, state: Arc<BrowserState>, tab_id: String) {
+    use webview2_com::ExecuteScriptCompletedHandler;
+    use windows::core::HSTRING;
+
+    let _ = webview.with_webview(move |platform_wv| unsafe {
+        if let Ok(core) = platform_wv.controller().CoreWebView2() {
+            let js = HSTRING::from("Math.round(window.scrollY || document.documentElement.scrollTop || 0)");
+            let st = Arc::clone(&state);
+            let tid = tab_id.clone();
+            let cb = ExecuteScriptCompletedHandler::create(Box::new(move |_hr, res| {
+                if let Ok(y) = res.trim().trim_matches('"').parse::<f64>() {
+                    if y.is_finite() && y >= 0.0 {
+                        if let Ok(mut tabs) = st.tabs.lock() {
+                            if let Some(tab) = tabs.get_mut(&tid) {
+                                tab.saved_scroll_y = y;
+                            }
+                        }
+                    }
+                }
+                Ok(())
+            }));
+            let _ = core.ExecuteScript(&js, &cb);
+        }
+    });
+}
+
+#[cfg(not(windows))]
+pub fn capture_tab_scroll_y(_webview: &Webview, _state: Arc<BrowserState>, _tab_id: String) {}
 
 #[cfg(windows)]
 pub fn add_profile_extension_to_webview(webview: &Webview, extension_folder: &Path) {
@@ -933,6 +971,7 @@ pub fn attach_tab_com_hooks(
                                 }
                             }
                             st.emit_window_state_debounced(&app_c, &wid);
+                            st.schedule_ram_governor_pass(app_c.clone(), wid.clone(), 300);
                         }
                     }
                 }
@@ -1014,7 +1053,7 @@ pub fn attach_tab_com_hooks(
                     }
                 }
 
-                if let Ok(mut tabs) = st.tabs.lock() {
+                let restore_scroll_y = if let Ok(mut tabs) = st.tabs.lock() {
                     if let Some(t) = tabs.get_mut(&tid) {
                         t.snapshot.is_loading = false;
                         if !is_app_shell && !current_url.is_empty() {
@@ -1023,6 +1062,25 @@ pub fn attach_tab_com_hooks(
                                 t.snapshot.title = current_title;
                             }
                         }
+                        let y = t.saved_scroll_y;
+                        t.saved_scroll_y = 0.0;
+                        y
+                    } else {
+                        0.0
+                    }
+                } else {
+                    0.0
+                };
+
+                if !is_app_shell && restore_scroll_y > 1.0 {
+                    if let Some(wv) = &wv_opt {
+                        let y_int = restore_scroll_y.round() as i64;
+                        let scroll_js = format!(
+                            "window.requestAnimationFrame(function(){{window.scrollTo(0,{y_int});}});"
+                        );
+                        let h = HSTRING::from(&scroll_js);
+                        let cb = ExecuteScriptCompletedHandler::create(Box::new(|_, _| Ok(())));
+                        let _ = wv.ExecuteScript(&h, &cb);
                     }
                 }
 
@@ -1035,7 +1093,7 @@ pub fn attach_tab_com_hooks(
                 });
 
                 st.emit_window_state_debounced(&app_c, &wid);
-                st.schedule_debounced_ram_trim(app_c.clone(), wid.clone(), 2);
+                st.schedule_ram_governor_pass(app_c.clone(), wid.clone(), 450);
                 Ok(())
             }));
             let _ = core.add_NavigationCompleted(&handler, &mut token);
@@ -1486,15 +1544,19 @@ mod tests {
         assert!(top_spec.user_agent.contains("Chrome/"));
         assert!(!top_spec.user_agent.contains("Edg/"));
         assert!(top_spec.additional_browser_args.contains("--enable-low-end-device-mode"));
+        assert!(top_spec.additional_browser_args.contains("--force-gpu-mem-available-mb=16"));
         assert!(top_spec.additional_browser_args.contains("--process-per-site"));
         assert!(top_spec.additional_browser_args.contains("--renderer-process-limit=1"));
         assert!(top_spec
             .additional_browser_args
-            .contains(r#"--js-flags="--lite-mode --max-old-space-size=96""#));
+            .contains(r#"--js-flags="--lite-mode --max-old-space-size=64 --max-semi-space-size=2""#));
         assert!(top_spec.additional_browser_args.contains("--v8-cache-options=none"));
-        assert!(top_spec.additional_browser_args.contains("--disable-gpu"));
+        assert!(!top_spec.additional_browser_args.contains("--disable-gpu "));
         assert!(top_spec.additional_browser_args.contains("BackForwardCache"));
         assert!(!top_spec.additional_browser_args.contains("--enable-gpu-rasterization"));
+
+        let eco_cpu = build_canonical_env_spec_for_profile(&profile_dir, false, MemoryProfile::EcoCpu);
+        assert!(eco_cpu.additional_browser_args.contains("--disable-gpu"));
 
         let balanced = build_canonical_env_spec_for_profile(&profile_dir, false, MemoryProfile::Balanced);
         assert!(balanced

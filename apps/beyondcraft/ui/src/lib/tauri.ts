@@ -112,8 +112,11 @@ export interface BeyondCraftApi {
     googleSuggestEnabled?: boolean;
     memoryProfile?: MemoryProfile;
     ecoMode?: boolean;
+    maxTabsPerWindow?: number;
+    maxRamBudgetMb?: number;
     suiteConfig?: SuiteConfig;
   }) => Promise<void>;
+  dismissWindowNotice: (windowId?: string) => Promise<void>;
   windowMinimize: (windowId: string) => Promise<void>;
   windowToggleMaximize: (windowId: string) => Promise<void>;
   windowClose: (windowId: string) => Promise<void>;
@@ -234,6 +237,8 @@ export const browserApi: BeyondCraftApi = {
     googleSuggestEnabled,
     memoryProfile,
     ecoMode,
+    maxTabsPerWindow,
+    maxRamBudgetMb,
     suiteConfig,
   }) =>
     invoke("update_browser_settings", {
@@ -244,9 +249,13 @@ export const browserApi: BeyondCraftApi = {
         google_suggest_enabled: googleSuggestEnabled ?? null,
         memory_profile: memoryProfile ?? null,
         eco_mode: ecoMode ?? null,
+        max_tabs_per_window: maxTabsPerWindow ?? null,
+        max_ram_budget_mb: maxRamBudgetMb ?? null,
         suite_config: suiteConfig ?? null,
       },
     }),
+  dismissWindowNotice: (windowId) =>
+    invoke("dismiss_window_notice", { windowId: windowId ?? null }),
   windowMinimize: (windowId) => invoke("browser_window_minimize", { windowId }),
   windowToggleMaximize: (windowId) => invoke("browser_window_toggle_maximize", { windowId }),
   windowClose: (windowId) => invoke("browser_window_close", { windowId }),

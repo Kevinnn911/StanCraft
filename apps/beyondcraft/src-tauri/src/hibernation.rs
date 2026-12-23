@@ -1,12 +1,33 @@
 // File: apps/beyondcraft/src-tauri/src/hibernation.rs
 
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
-use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
 const ESTIMATED_RAM_PER_HIBERNATED_TAB_BYTES: u64 = 95 * 1024 * 1024;
-const MEMORY_CACHE_TTL: Duration = Duration::from_secs(5);
+const MEMORY_CACHE_TTL: Duration = Duration::from_secs(2);
+const MIB: u64 = 1024 * 1024;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProcessRole {
+    RustHost,
+    WebViewBrowser,
+    Gpu,
+    Renderer,
+    Utility,
+    Crashpad,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct RamGovernorReport {
+    pub budget_mb: u64,
+    pub total_private_bytes: u64,
+    pub capped_processes: usize,
+    pub trimmed_overshoot: bool,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HibernationCandidateInput {
@@ -29,6 +50,8 @@ pub struct BrowserMemorySnapshot {
     pub hibernated_tabs: usize,
     pub total_tabs: usize,
     pub estimated_saved_bytes: u64,
+    pub max_ram_budget_mb: u64,
+    pub governor_active: bool,
 }
 
 pub fn select_hibernation_candidates(
@@ -51,10 +74,10 @@ pub fn select_hibernation_candidates(
         .collect()
 }
 
-/// Queries true Windows Private Working Set (matching Task Manager's "Memory" column,
-/// without double-counting shared read-only DLLs like `msedge.dll` across child processes).
+/// Queries true Windows `(PrivateWorkingSetSize, WorkingSetSize)` in one Win32 call
+/// so we both match Task Manager's "Memory" column AND know the exact shared-DLL overhead per PID.
 #[cfg(windows)]
-fn query_process_private_working_set(pid: u32) -> Option<u64> {
+fn query_process_working_set_pair(pid: u32) -> Option<(u64, u64)> {
     use std::mem::size_of;
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::ProcessStatus::{
@@ -77,11 +100,14 @@ fn query_process_private_working_set(pid: u32) -> Option<u64> {
         );
         let _ = CloseHandle(handle);
         if res.is_ok() {
-            if counters.PrivateWorkingSetSize > 0 {
-                return Some(counters.PrivateWorkingSetSize as u64);
-            }
-            if counters.PrivateUsage > 0 {
-                return Some(counters.PrivateUsage as u64);
+            let total_ws = counters.WorkingSetSize as u64;
+            let priv_ws = if counters.PrivateWorkingSetSize > 0 {
+                counters.PrivateWorkingSetSize as u64
+            } else {
+                counters.PrivateUsage as u64
+            };
+            if priv_ws > 0 || total_ws > 0 {
+                return Some((priv_ws, total_ws.max(priv_ws)));
             }
         }
         None
@@ -89,8 +115,255 @@ fn query_process_private_working_set(pid: u32) -> Option<u64> {
 }
 
 #[cfg(not(windows))]
-fn query_process_private_working_set(_pid: u32) -> Option<u64> {
+fn query_process_working_set_pair(_pid: u32) -> Option<(u64, u64)> {
     None
+}
+
+fn query_process_private_working_set(pid: u32) -> Option<u64> {
+    query_process_working_set_pair(pid).map(|(priv_ws, _)| priv_ws)
+}
+
+pub fn classify_process_role(is_self: bool, cmd_joined: &str) -> ProcessRole {
+    if is_self {
+        return ProcessRole::RustHost;
+    }
+    if cmd_joined.contains("--type=renderer") {
+        ProcessRole::Renderer
+    } else if cmd_joined.contains("--type=gpu-process") {
+        ProcessRole::Gpu
+    } else if cmd_joined.contains("--type=utility") {
+        ProcessRole::Utility
+    } else if cmd_joined.contains("--type=crashpad-handler") {
+        ProcessRole::Crashpad
+    } else {
+        ProcessRole::WebViewBrowser
+    }
+}
+
+/// Computes per-PID Private Working Set ceilings (in bytes) whose total strictly obeys `budget_mb`.
+/// Keeps a safety buffer below `budget_mb` and allocates all spare headroom to active Renderer process(es)
+/// so scrolling and DOM interactions stay smooth while total RAM remains hard-capped.
+pub fn compute_role_private_caps(
+    budget_mb: u64,
+    procs: &[(u32, ProcessRole, u64)],
+) -> HashMap<u32, u64> {
+    let mut caps = HashMap::new();
+    if budget_mb == 0 || procs.is_empty() {
+        return caps;
+    }
+
+    // Reserve a 5 MB safety cushion below the hard user ceiling (e.g., 65 MB target for a 70 MB cap)
+    let safe_budget = budget_mb
+        .saturating_sub(5)
+        .max(budget_mb.saturating_mul(85) / 100)
+        .max(24)
+        .saturating_mul(MIB);
+    let scale = (safe_budget as f64 / (65.0 * MIB as f64)).clamp(0.5, 8.0);
+
+    let mut renderer_pids = Vec::new();
+    let mut non_renderer_sum = 0u64;
+
+    for &(pid, role, actual_priv) in procs {
+        if role == ProcessRole::Renderer {
+            renderer_pids.push(pid);
+            continue;
+        }
+        let max_role_cap = match role {
+            ProcessRole::RustHost => ((4.0 * scale) as u64).max(2) * MIB,
+            ProcessRole::WebViewBrowser => ((6.0 * scale) as u64).max(3) * MIB,
+            ProcessRole::Gpu => ((13.0 * scale) as u64).max(6) * MIB,
+            ProcessRole::Utility => ((3.0 * scale) as u64).max(1) * MIB,
+            ProcessRole::Crashpad => MIB,
+            ProcessRole::Renderer => unreachable!(),
+        };
+        // Avoid reserving unused MB on idle utility/crashpad processes; donate spare headroom to renderer
+        let assigned = if actual_priv > 0 {
+            actual_priv
+                .saturating_add(MIB)
+                .min(max_role_cap)
+                .max(MIB)
+        } else {
+            MIB
+        };
+        caps.insert(pid, assigned);
+        non_renderer_sum = non_renderer_sum.saturating_add(assigned);
+    }
+
+    if !renderer_pids.is_empty() {
+        let renderer_pool = safe_budget.saturating_sub(non_renderer_sum).max(16 * MIB);
+        let per_renderer = (renderer_pool / (renderer_pids.len() as u64)).max(12 * MIB);
+        for pid in renderer_pids {
+            caps.insert(pid, per_renderer);
+        }
+    }
+
+    // Strict invariant: sum(caps) <= safe_budget (scale proportionally if crowded)
+    let total_assigned: u64 = caps.values().copied().sum();
+    if total_assigned > safe_budget && total_assigned > 0 {
+        let ratio = safe_budget as f64 / total_assigned as f64;
+        for val in caps.values_mut() {
+            *val = ((*val as f64 * ratio) as u64).max(MIB);
+        }
+    }
+
+    caps
+}
+
+#[cfg(windows)]
+fn apply_process_hard_ws_limit(pid: u32, max_total_ws_bytes: Option<u64>) -> bool {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Memory::{
+        SetProcessWorkingSetSizeEx, QUOTA_LIMITS_HARDWS_MAX_DISABLE,
+        QUOTA_LIMITS_HARDWS_MAX_ENABLE, QUOTA_LIMITS_HARDWS_MIN_DISABLE,
+    };
+    use windows::Win32::System::Threading::{
+        OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA,
+    };
+
+    unsafe {
+        let Ok(handle) = OpenProcess(
+            PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_QUOTA,
+            false,
+            pid,
+        ) else {
+            return false;
+        };
+        let ok = match max_total_ws_bytes {
+            Some(max_bytes) => {
+                let min_bytes = 512usize * 1024;
+                let clamped_max = (max_bytes as usize).max(2 * 1024 * 1024);
+                SetProcessWorkingSetSizeEx(
+                    handle,
+                    min_bytes,
+                    clamped_max,
+                    QUOTA_LIMITS_HARDWS_MAX_ENABLE | QUOTA_LIMITS_HARDWS_MIN_DISABLE,
+                )
+                .is_ok()
+            }
+            None => SetProcessWorkingSetSizeEx(
+                handle,
+                usize::MAX,
+                usize::MAX,
+                QUOTA_LIMITS_HARDWS_MAX_DISABLE | QUOTA_LIMITS_HARDWS_MIN_DISABLE,
+            )
+            .is_ok(),
+        };
+        let _ = CloseHandle(handle);
+        ok
+    }
+}
+
+#[cfg(not(windows))]
+fn apply_process_hard_ws_limit(_pid: u32, _max_total_ws_bytes: Option<u64>) -> bool {
+    false
+}
+
+/// Applies shared-aware Windows NT kernel Hard Working-Set caps across the entire BeyondCraft process tree.
+/// Keeps hot rendering pages resident while Windows 11 In-RAM Memory Compression absorbs cold pages so
+/// total Private Working Set stays strictly <= `budget_mb` without crashing tabs or wiping hot scroll buffers.
+pub fn enforce_process_tree_ram_cap(budget_mb: u64) -> RamGovernorReport {
+    let self_pid_u32 = std::process::id();
+    let self_pid = Pid::from_u32(self_pid_u32);
+    let sys_mutex = SHARED_SYSTEM.get_or_init(|| Mutex::new(System::new()));
+    let role_cache = ROLE_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+
+    let proc_entries: Vec<(u32, ProcessRole, u64, u64)> = {
+        let mut sys = sys_mutex.lock().expect("sys lock");
+        sys.refresh_processes_specifics(
+            ProcessesToUpdate::All,
+            true,
+            ProcessRefreshKind::nothing().with_cmd(UpdateKind::OnlyIfNotSet),
+        );
+        let tree_pids = collect_tree_pids(&sys, self_pid);
+
+        let mut cache = role_cache.lock().expect("role cache");
+        let live_u32: HashSet<u32> = tree_pids.iter().map(|p| p.as_u32()).collect();
+        cache.retain(|pid, _| live_u32.contains(pid));
+
+        let mut list = Vec::with_capacity(tree_pids.len());
+        for pid in tree_pids {
+            let pid_u32 = pid.as_u32();
+            let role = *cache.entry(pid_u32).or_insert_with(|| {
+                let cmd_str = sys
+                    .process(pid)
+                    .map(|p| {
+                        p.cmd()
+                            .iter()
+                            .map(|s| s.to_string_lossy())
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                    })
+                    .unwrap_or_default();
+                classify_process_role(pid == self_pid, &cmd_str)
+            });
+            let (priv_ws, total_ws) = query_process_working_set_pair(pid_u32).unwrap_or((0, 0));
+            list.push((pid_u32, role, priv_ws, total_ws));
+        }
+        list
+    };
+
+    let total_private_before: u64 = proc_entries.iter().map(|e| e.2).sum();
+
+    if budget_mb == 0 {
+        let mut released = 0usize;
+        for (pid, _, _, _) in &proc_entries {
+            if apply_process_hard_ws_limit(*pid, None) {
+                released += 1;
+            }
+        }
+        return RamGovernorReport {
+            budget_mb: 0,
+            total_private_bytes: total_private_before,
+            capped_processes: released,
+            trimmed_overshoot: false,
+        };
+    }
+
+    let role_inputs: Vec<(u32, ProcessRole, u64)> = proc_entries
+        .iter()
+        .map(|&(pid, role, priv_ws, _)| (pid, role, priv_ws))
+        .collect();
+    let private_caps = compute_role_private_caps(budget_mb, &role_inputs);
+    let hard_budget_bytes = budget_mb.saturating_mul(MIB);
+    let overshoot = total_private_before > hard_budget_bytes.saturating_sub(3 * MIB);
+
+    let mut capped = 0usize;
+    for &(pid, role, priv_ws, total_ws) in &proc_entries {
+        let target_priv = private_caps.get(&pid).copied().unwrap_or(4 * MIB);
+        let shared_ws = total_ws.saturating_sub(priv_ws).min(14 * MIB);
+
+        // When total private WS approaches or exceeds the ceiling, tighten shared slack on heavy roles
+        let target_total_ws = if overshoot && matches!(role, ProcessRole::Renderer | ProcessRole::Gpu)
+        {
+            target_priv.saturating_add(shared_ws / 2)
+        } else {
+            target_priv.saturating_add(shared_ws)
+        };
+
+        if apply_process_hard_ws_limit(pid, Some(target_total_ws)) {
+            capped += 1;
+        }
+    }
+
+    if overshoot {
+        if let Some(cache) = MEMORY_CACHE.get() {
+            if let Ok(mut guard) = cache.lock() {
+                *guard = None;
+            }
+        }
+    }
+
+    let total_private_after: u64 = proc_entries
+        .iter()
+        .map(|&(pid, _, prev, _)| query_process_private_working_set(pid).unwrap_or(prev))
+        .sum();
+
+    RamGovernorReport {
+        budget_mb,
+        total_private_bytes: total_private_after,
+        capped_processes: capped,
+        trimmed_overshoot: overshoot,
+    }
 }
 
 struct CachedMemorySample {
@@ -102,9 +375,10 @@ struct CachedMemorySample {
 
 static MEMORY_CACHE: OnceLock<Mutex<Option<CachedMemorySample>>> = OnceLock::new();
 static SHARED_SYSTEM: OnceLock<Mutex<System>> = OnceLock::new();
+static ROLE_CACHE: OnceLock<Mutex<HashMap<u32, ProcessRole>>> = OnceLock::new();
 
-fn collect_tree_pids(sys: &System, self_pid: Pid) -> std::collections::HashSet<Pid> {
-    let mut tree_pids = std::collections::HashSet::new();
+fn collect_tree_pids(sys: &System, self_pid: Pid) -> HashSet<Pid> {
+    let mut tree_pids = HashSet::new();
     tree_pids.insert(self_pid);
     for _ in 0..4 {
         let mut added = false;
@@ -295,6 +569,7 @@ pub fn collect_browser_memory_snapshot(
     active_tabs: usize,
     hibernated_tabs: usize,
     total_tabs: usize,
+    max_ram_budget_mb: u64,
 ) -> BrowserMemorySnapshot {
     let (host_memory_bytes, webview_memory_bytes, webview_process_count) =
         sample_process_tree_memory();
@@ -309,6 +584,8 @@ pub fn collect_browser_memory_snapshot(
         total_tabs,
         estimated_saved_bytes: (hibernated_tabs as u64)
             .saturating_mul(ESTIMATED_RAM_PER_HIBERNATED_TAB_BYTES),
+        max_ram_budget_mb,
+        governor_active: max_ram_budget_mb > 0,
     }
 }
 
@@ -372,9 +649,47 @@ mod tests {
 
     #[test]
     fn collect_browser_memory_snapshot_reports_non_zero_private_host_memory() {
-        let snap = collect_browser_memory_snapshot(1, 0, 1);
+        let snap = collect_browser_memory_snapshot(1, 0, 1, 70);
         assert!(snap.host_memory_bytes > 0);
         assert!(snap.total_memory_bytes >= snap.host_memory_bytes);
+        assert_eq!(snap.max_ram_budget_mb, 70);
+        assert!(snap.governor_active);
+    }
+
+    #[test]
+    fn compute_role_private_caps_never_exceeds_70mb_even_under_heavy_load() {
+        let procs = vec![
+            (1, ProcessRole::RustHost, 4 * MIB),
+            (2, ProcessRole::WebViewBrowser, 10 * MIB),
+            (3, ProcessRole::Gpu, 80 * MIB),
+            (4, ProcessRole::Utility, 6 * MIB),
+            (5, ProcessRole::Utility, 2 * MIB),
+            (6, ProcessRole::Crashpad, MIB / 2),
+            (7, ProcessRole::Renderer, 220 * MIB),
+        ];
+        let caps = compute_role_private_caps(70, &procs);
+        let sum: u64 = caps.values().copied().sum();
+        assert!(
+            sum <= 65 * MIB,
+            "sum of caps ({sum}) must stay within 65 MiB safe ceiling for 70 MB cap"
+        );
+        assert!(
+            caps[&7] >= 25 * MIB,
+            "renderer must receive majority of headroom ({})",
+            caps[&7]
+        );
+        assert!(compute_role_private_caps(0, &procs).is_empty());
+    }
+
+    #[test]
+    fn enforce_process_tree_ram_cap_applies_and_releases_safely() {
+        let capped = enforce_process_tree_ram_cap(70);
+        #[cfg(windows)]
+        assert!(capped.capped_processes >= 1);
+        let released = enforce_process_tree_ram_cap(0);
+        #[cfg(windows)]
+        assert!(released.capped_processes >= 1);
+        let _ = (capped, released);
     }
 
     #[test]

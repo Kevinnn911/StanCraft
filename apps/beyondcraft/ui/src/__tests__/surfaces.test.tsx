@@ -76,20 +76,25 @@ function makeSnapshot(overrides: Partial<BrowserWindowSnapshot> = {}): BrowserWi
       last_updated: null,
     },
     memory: {
-      total_memory_bytes: 72 * 1024 * 1024,
-      host_memory_bytes: 22 * 1024 * 1024,
-      webview_memory_bytes: 50 * 1024 * 1024,
+      total_memory_bytes: 52 * 1024 * 1024,
+      host_memory_bytes: 3 * 1024 * 1024,
+      webview_memory_bytes: 49 * 1024 * 1024,
       webview_process_count: 2,
       active_tabs: 1,
       hibernated_tabs: 1,
       total_tabs: 2,
       estimated_saved_bytes: 95 * 1024 * 1024,
+      max_ram_budget_mb: 70,
+      governor_active: true,
     },
     default_search_engine: "google",
     hibernation_timeout_secs: 30,
     google_suggest_enabled: true,
     memory_profile: "ultra_lite",
     eco_mode: true,
+    max_tabs_per_window: 10,
+    max_ram_budget_mb: 70,
+    notice: null,
     ...overrides,
   };
 }
@@ -160,6 +165,7 @@ function makeMockApi(): BeyondCraftApi {
     detectImportableBrowsers: vi.fn().mockResolvedValue([]),
     importBookmarks: vi.fn().mockResolvedValue({ folders_imported: 1, bookmarks_imported: 5 }),
     updateBrowserSettings: vi.fn().mockResolvedValue(undefined),
+    dismissWindowNotice: vi.fn().mockResolvedValue(undefined),
     windowMinimize: vi.fn().mockResolvedValue(undefined),
     windowToggleMaximize: vi.fn().mockResolvedValue(undefined),
     windowClose: vi.fn().mockResolvedValue(undefined),
@@ -176,7 +182,8 @@ describe("BeyondCraft Adaptive Surfaces", () => {
     expect(screen.getByText("GitHub")).toBeInTheDocument();
     expect(screen.getByText("zZ")).toBeInTheDocument();
     expect(screen.getByText("14")).toBeInTheDocument();
-    expect(screen.getByText("72 MB")).toBeInTheDocument();
+    expect(screen.getByText("52 MB / 70 MB")).toBeInTheDocument();
+    expect(screen.getByText("2/10")).toBeInTheDocument();
 
     fireEvent.click(screen.getByTitle("Switch to Vertical Sidebar Tabs"));
     expect(api.setLayoutMode).toHaveBeenCalledWith("win-1", "vertical");

@@ -2,14 +2,15 @@
 
 use crate::adblock::{ShieldEngine, ShieldStats};
 use crate::hibernation::{
-    collect_browser_memory_snapshot, purge_process_tree_working_set, select_hibernation_candidates,
-    set_process_tree_efficiency_mode, BrowserMemorySnapshot, HibernationCandidateInput,
+    collect_browser_memory_snapshot, enforce_process_tree_ram_cap, purge_process_tree_working_set,
+    select_hibernation_candidates, set_process_tree_efficiency_mode, BrowserMemorySnapshot,
+    HibernationCandidateInput,
 };
 use crate::layout::{compute_window_layout, LayoutMode, SidebarDrawer, WindowLayoutConfig};
 use crate::storage::{BrowserDb, SavedTabRecord, UserscriptRecord, WorkspaceRecord};
 use crate::webview_com::{
     apply_lean_webview_settings, attach_tab_com_hooks, build_canonical_env_spec_for_profile,
-    configure_webview_builder, raise_overlay_webview, resume_tab_webview,
+    capture_tab_scroll_y, configure_webview_builder, raise_overlay_webview, resume_tab_webview,
     set_memory_usage_target_level, set_muted_for_webview, set_webview_visible,
     set_zoom_for_webview, MemoryProfile, WebViewEnvSpec,
 };
@@ -18,7 +19,7 @@ use stancraft_core::config::{load_config, SuiteConfig};
 use stancraft_core::paths::SuitePaths;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Instant;
 use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewUrl, WindowEvent};
@@ -60,6 +61,14 @@ pub struct TabSnapshot {
 pub struct TabRuntime {
     pub snapshot: TabSnapshot,
     pub last_active_at: Instant,
+    pub saved_scroll_y: f64,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct TabEvictionMeta {
+    pub is_pinned: bool,
+    pub is_audible: bool,
+    pub is_hibernated: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -92,6 +101,9 @@ pub struct BrowserWindowSnapshot {
     pub google_suggest_enabled: bool,
     pub memory_profile: MemoryProfile,
     pub eco_mode: bool,
+    pub max_tabs_per_window: usize,
+    pub max_ram_budget_mb: u64,
+    pub notice: Option<String>,
 }
 
 pub struct WindowRuntime {
@@ -104,6 +116,7 @@ pub struct WindowRuntime {
     pub drawer: SidebarDrawer,
     pub overlay: OverlayKind,
     pub omnibox_query: String,
+    pub notice: Option<String>,
     pub width: f64,
     pub height: f64,
     pub split_ratio: f64,
@@ -127,6 +140,9 @@ pub struct BrowserState {
     pub hibernation_timeout_secs: AtomicU64,
     pub google_suggest_enabled: RwLock<bool>,
     pub memory_profile: RwLock<MemoryProfile>,
+    pub max_tabs_per_window: AtomicUsize,
+    pub max_ram_budget_mb: AtomicU64,
+    pub is_minimized: AtomicBool,
     pub suite_config: RwLock<SuiteConfig>,
     pub workspaces_cache: RwLock<Vec<WorkspaceRecord>>,
     pub enabled_userscripts: RwLock<Vec<UserscriptRecord>>,
@@ -135,6 +151,7 @@ pub struct BrowserState {
     pub closed_tabs: Mutex<Vec<ClosedTabEntry>>,
     pub emit_pending: Mutex<HashSet<String>>,
     pub trim_generation: AtomicU64,
+    pub bg_discard_generation: AtomicU64,
 }
 
 impl Drop for BrowserState {
@@ -225,6 +242,22 @@ impl BrowserState {
             .map(|v| v != "false")
             .unwrap_or(true);
 
+        let max_tabs_per_window = db
+            .get_setting("max_tabs_per_window")
+            .ok()
+            .flatten()
+            .and_then(|v| v.parse::<usize>().ok())
+            .map(|n| n.min(50))
+            .unwrap_or(10);
+
+        let max_ram_budget_mb = db
+            .get_setting("max_ram_budget_mb")
+            .ok()
+            .flatten()
+            .and_then(|v| v.parse::<u64>().ok())
+            .map(|mb| if mb == 0 { 0 } else { mb.clamp(50, 512) })
+            .unwrap_or(70);
+
         let workspaces_cache = db.list_workspaces().unwrap_or_default();
         let enabled_userscripts = db
             .list_userscripts()
@@ -256,6 +289,9 @@ impl BrowserState {
             hibernation_timeout_secs: AtomicU64::new(hibernation_timeout_secs),
             google_suggest_enabled: RwLock::new(google_suggest_enabled),
             memory_profile: RwLock::new(memory_profile),
+            max_tabs_per_window: AtomicUsize::new(max_tabs_per_window),
+            max_ram_budget_mb: AtomicU64::new(max_ram_budget_mb),
+            is_minimized: AtomicBool::new(false),
             suite_config: RwLock::new(suite_config),
             workspaces_cache: RwLock::new(workspaces_cache),
             enabled_userscripts: RwLock::new(enabled_userscripts),
@@ -264,6 +300,7 @@ impl BrowserState {
             closed_tabs: Mutex::new(Vec::new()),
             emit_pending: Mutex::new(HashSet::new()),
             trim_generation: AtomicU64::new(0),
+            bg_discard_generation: AtomicU64::new(0),
         }))
     }
 
@@ -280,23 +317,110 @@ impl BrowserState {
         }
     }
 
-    /// Schedules a generation-counted background working-set trim after `delay_secs`.
-    /// Newer navigations supersede older pending timers instead of being dropped by a cooldown.
-    pub fn schedule_debounced_ram_trim(
+    /// Runs a generation-counted Windows NT Kernel Hard Working-Set Governor pass after `delay_ms`.
+    /// Preserves hot scrolling/rendering pages while clamping cold pages strictly <= `max_ram_budget_mb`.
+    pub fn schedule_ram_governor_pass(
         self: &Arc<Self>,
         app: AppHandle,
         window_id: String,
-        delay_secs: u64,
+        delay_ms: u64,
     ) {
         let gen = self.trim_generation.fetch_add(1, Ordering::AcqRel) + 1;
         let st = Arc::clone(self);
         tauri::async_runtime::spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_secs(delay_secs)).await;
+            tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
             if st.trim_generation.load(Ordering::Acquire) != gen {
                 return;
             }
-            let _ = purge_process_tree_working_set();
-            st.emit_window_state(&app, &window_id);
+            let budget = st.max_ram_budget_mb.load(Ordering::Relaxed);
+            if budget > 0 {
+                let rep = enforce_process_tree_ram_cap(budget);
+                let high_water = budget.saturating_sub(8) * 1024 * 1024;
+                if rep.total_private_bytes >= high_water {
+                    let _ = st.run_auto_hibernation(&app, true);
+                    let _ = enforce_process_tree_ram_cap(budget);
+                }
+                st.emit_window_state_debounced(&app, &window_id);
+            }
+        });
+    }
+
+    /// Under strict <=100 MB budgets, captures `scrollY` on inactive tabs and deep-discards them
+    /// (0.0 MB RAM) after a 3s quick-switch grace window (or 250ms when RAM is near the cap).
+    pub fn schedule_background_tab_discard(
+        self: &Arc<Self>,
+        app: AppHandle,
+        window_id: String,
+    ) {
+        let budget = self.max_ram_budget_mb.load(Ordering::Relaxed);
+        if budget == 0 || budget > 100 {
+            return;
+        }
+
+        let bg_live: Vec<String> = {
+            let wins = self.windows.lock().expect("windows");
+            let tabs = self.tabs.lock().expect("tabs");
+            let Some(win) = wins.get(&window_id) else {
+                return;
+            };
+            win.tab_order
+                .iter()
+                .filter(|tid| {
+                    win.active_tab_id.as_deref() != Some(tid.as_str())
+                        && win.split_tab_id.as_deref() != Some(tid.as_str())
+                        && tabs
+                            .get(*tid)
+                            .map(|t| {
+                                !t.snapshot.is_hibernated
+                                    && !t.snapshot.is_audible
+                                    && !t.snapshot.is_pinned
+                                    && !Self::is_internal_url(&t.snapshot.url)
+                            })
+                            .unwrap_or(false)
+                })
+                .cloned()
+                .collect()
+        };
+
+        if bg_live.is_empty() {
+            return;
+        }
+
+        for tid in &bg_live {
+            if let Some(wv) = app.get_webview(tid) {
+                capture_tab_scroll_y(&wv, Arc::clone(self), tid.clone());
+            }
+        }
+
+        let current_mem = collect_browser_memory_snapshot(1, 0, bg_live.len() + 1, budget);
+        let delay_ms = if current_mem.total_memory_bytes
+            >= budget.saturating_sub(12).saturating_mul(1024 * 1024)
+        {
+            250
+        } else {
+            3000
+        };
+
+        let gen = self.bg_discard_generation.fetch_add(1, Ordering::AcqRel) + 1;
+        let st = Arc::clone(self);
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
+            if st.bg_discard_generation.load(Ordering::Acquire) != gen {
+                return;
+            }
+            let mut discarded_any = false;
+            for tid in bg_live {
+                if st.hibernate_tab(&app, &tid) {
+                    discarded_any = true;
+                }
+            }
+            if discarded_any {
+                let b = st.max_ram_budget_mb.load(Ordering::Relaxed);
+                if b > 0 {
+                    let _ = enforce_process_tree_ram_cap(b);
+                }
+                st.emit_window_state_debounced(&app, &window_id);
+            }
         });
     }
 
@@ -339,7 +463,14 @@ impl BrowserState {
             .read()
             .expect("shield read")
             .stats(shield_enabled, self.total_blocked.load(Ordering::Relaxed));
-        let memory = collect_browser_memory_snapshot(active_tabs, hibernated_tabs, total_tabs);
+        let max_ram_budget_mb = self.max_ram_budget_mb.load(Ordering::Relaxed);
+        let max_tabs_per_window = self.max_tabs_per_window.load(Ordering::Relaxed);
+        let memory = collect_browser_memory_snapshot(
+            active_tabs,
+            hibernated_tabs,
+            total_tabs,
+            max_ram_budget_mb,
+        );
         let memory_profile = *self.memory_profile.read().expect("memory_profile");
 
         Some(BrowserWindowSnapshot {
@@ -363,7 +494,10 @@ impl BrowserState {
             hibernation_timeout_secs: self.hibernation_timeout_secs.load(Ordering::Relaxed),
             google_suggest_enabled: *self.google_suggest_enabled.read().expect("suggest"),
             memory_profile,
-            eco_mode: memory_profile == MemoryProfile::UltraLite,
+            eco_mode: matches!(memory_profile, MemoryProfile::UltraLite | MemoryProfile::EcoCpu),
+            max_tabs_per_window,
+            max_ram_budget_mb,
+            notice: win.notice.clone(),
         })
     }
 
@@ -643,6 +777,7 @@ impl BrowserState {
                     drawer: SidebarDrawer::None,
                     overlay: OverlayKind::None,
                     omnibox_query: String::new(),
+                    notice: None,
                     width,
                     height,
                     split_ratio: 0.5,
@@ -659,10 +794,12 @@ impl BrowserState {
             WindowEvent::Resized(size) => {
                 if size.width == 0 && size.height == 0 {
                     // Window minimized on Windows: engage Windows 11 Efficiency Mode (EcoQoS) & trim RAM immediately
+                    state_ref.is_minimized.store(true, Ordering::Relaxed);
                     let _ = set_process_tree_efficiency_mode(true);
                     let _ = purge_process_tree_working_set();
                     return;
                 }
+                state_ref.is_minimized.store(false, Ordering::Relaxed);
                 let _ = set_process_tree_efficiency_mode(false);
                 let scale = app_ref
                     .get_window(&wid_ref)
@@ -728,6 +865,7 @@ impl BrowserState {
             .map(|w| w.id.clone())
             .collect();
 
+        let max_tabs = self.max_tabs_per_window.load(Ordering::Relaxed);
         let records = if saved_tabs.is_empty() {
             vec![SavedTabRecord {
                 id: "init-0".to_string(),
@@ -738,6 +876,8 @@ impl BrowserState {
                 is_pinned: false,
                 sort_order: 0,
             }]
+        } else if max_tabs > 0 && saved_tabs.len() > max_tabs {
+            saved_tabs[saved_tabs.len() - max_tabs..].to_vec()
         } else {
             saved_tabs
         };
@@ -850,6 +990,89 @@ impl BrowserState {
             return Err(format!("Window not found: {window_id}"));
         };
 
+        // Enforce per-window hard tab budget (default 10 tabs) via Smart LRU Auto-Archive
+        let max_tabs = self.max_tabs_per_window.load(Ordering::Relaxed);
+        if max_tabs > 0 {
+            let needs_eviction = {
+                let wins = self.windows.lock().expect("windows");
+                wins.get(window_id)
+                    .map(|w| w.tab_order.len() >= max_tabs)
+                    .unwrap_or(false)
+            };
+            if needs_eviction {
+                let evict_target = {
+                    let wins = self.windows.lock().expect("windows");
+                    let tabs = self.tabs.lock().expect("tabs");
+                    wins.get(window_id).and_then(|w| {
+                        let meta: HashMap<String, TabEvictionMeta> = w
+                            .tab_order
+                            .iter()
+                            .filter_map(|id| {
+                                tabs.get(id).map(|t| {
+                                    (
+                                        id.clone(),
+                                        TabEvictionMeta {
+                                            is_pinned: t.snapshot.is_pinned,
+                                            is_audible: t.snapshot.is_audible,
+                                            is_hibernated: t.snapshot.is_hibernated,
+                                        },
+                                    )
+                                })
+                            })
+                            .collect();
+                        select_eviction_candidate_for_tab_cap(
+                            &w.tab_order,
+                            w.active_tab_id.as_deref(),
+                            w.split_tab_id.as_deref(),
+                            &meta,
+                        )
+                    })
+                };
+
+                if let Some(evict_id) = evict_target {
+                    if let Some(wv) = app.get_webview(&evict_id) {
+                        let _ = wv.close();
+                    }
+                    let archived_title = if let Some(rt) = self.tabs.lock().expect("tabs").remove(&evict_id) {
+                        let title = rt.snapshot.title.clone();
+                        let mut closed = self.closed_tabs.lock().expect("closed");
+                        closed.push(ClosedTabEntry {
+                            workspace_id: rt.snapshot.workspace_id,
+                            url: rt.snapshot.url,
+                            title: rt.snapshot.title,
+                        });
+                        if closed.len() > 40 {
+                            closed.remove(0);
+                        }
+                        title
+                    } else {
+                        "Tab".to_string()
+                    };
+                    if let Ok(mut wins) = self.windows.lock() {
+                        if let Some(win) = wins.get_mut(window_id) {
+                            win.tab_order.retain(|id| id != &evict_id);
+                            if win.split_tab_id.as_deref() == Some(evict_id.as_str()) {
+                                win.split_tab_id = None;
+                            }
+                            win.notice = Some(format!(
+                                "Tab limit {max_tabs}/{max_tabs}: archived \"{archived_title}\" (Ctrl+Shift+T to reopen)"
+                            ));
+                        }
+                    }
+                } else {
+                    if let Ok(mut wins) = self.windows.lock() {
+                        if let Some(win) = wins.get_mut(window_id) {
+                            win.notice = Some(format!(
+                                "Tab limit {max_tabs}/{max_tabs} reached: close or unpin a tab first"
+                            ));
+                        }
+                    }
+                    self.emit_window_state(app, window_id);
+                    return Err(format!("Maximum tab limit ({max_tabs}) reached"));
+                }
+            }
+        }
+
         let tid = format!("tab-{}", &Uuid::new_v4().simple().to_string()[..10]);
         let ws = workspace_id.unwrap_or_else(|| {
             self.windows
@@ -906,6 +1129,7 @@ impl BrowserState {
                         blocked_count: 0,
                     },
                     last_active_at: Instant::now(),
+                    saved_scroll_y: 0.0,
                 },
             );
         }
@@ -923,6 +1147,8 @@ impl BrowserState {
 
         self.sync_window_layout(app, window_id);
         self.emit_window_state(app, window_id);
+        self.schedule_background_tab_discard(app.clone(), window_id.to_string());
+        self.schedule_ram_governor_pass(app.clone(), window_id.to_string(), 350);
         let st_bg = Arc::clone(self);
         tauri::async_runtime::spawn(async move {
             st_bg.persist_session();
@@ -990,6 +1216,7 @@ impl BrowserState {
                         blocked_count: 0,
                     },
                     last_active_at: Instant::now(),
+                    saved_scroll_y: 0.0,
                 },
             );
         }
@@ -1086,6 +1313,8 @@ impl BrowserState {
 
         self.sync_window_layout(app, window_id);
         self.emit_window_state(app, window_id);
+        self.schedule_background_tab_discard(app.clone(), window_id.to_string());
+        self.schedule_ram_governor_pass(app.clone(), window_id.to_string(), 350);
     }
 
     pub fn close_tab(self: &Arc<Self>, app: &AppHandle, window_id: &str, tab_id: &str) {
@@ -1192,7 +1421,12 @@ impl BrowserState {
                 tab.snapshot.is_loading = false;
             }
         }
-        let _ = purge_process_tree_working_set();
+        let budget = self.max_ram_budget_mb.load(Ordering::Relaxed);
+        if budget > 0 {
+            let _ = enforce_process_tree_ram_cap(budget);
+        } else {
+            let _ = purge_process_tree_working_set();
+        }
         self.emit_window_state(app, &window_id);
         true
     }
@@ -1245,6 +1479,38 @@ impl BrowserState {
         }
         count
     }
+}
+
+/// Picks the oldest evictable tab when enforcing the per-window hard tab cap (default 10).
+/// Prefers hibernated tabs first, then oldest live inactive tab; never evicts active, split, pinned, or audible tabs.
+pub fn select_eviction_candidate_for_tab_cap(
+    tab_order: &[String],
+    active_tab_id: Option<&str>,
+    split_tab_id: Option<&str>,
+    meta: &HashMap<String, TabEvictionMeta>,
+) -> Option<String> {
+    let is_evictable = |tid: &String| -> Option<TabEvictionMeta> {
+        if active_tab_id == Some(tid.as_str()) || split_tab_id == Some(tid.as_str()) {
+            return None;
+        }
+        let m = meta.get(tid)?;
+        if m.is_pinned || m.is_audible {
+            return None;
+        }
+        Some(*m)
+    };
+
+    if let Some(hib) = tab_order
+        .iter()
+        .find(|tid| is_evictable(tid).map(|m| m.is_hibernated).unwrap_or(false))
+    {
+        return Some(hib.clone());
+    }
+
+    tab_order
+        .iter()
+        .find(|tid| is_evictable(tid).is_some())
+        .cloned()
 }
 
 /// Picks the closest remaining tab within `active_workspace_id` after closing a tab at `closed_idx`.
@@ -1339,5 +1605,56 @@ mod tests {
         let st = BrowserState::new(paths, "default".to_string(), false).expect("state");
         assert_eq!(*st.memory_profile.read().expect("mp"), MemoryProfile::UltraLite);
         assert_eq!(st.hibernation_timeout_secs.load(Ordering::Relaxed), 30);
+        assert_eq!(st.max_tabs_per_window.load(Ordering::Relaxed), 10);
+        assert_eq!(st.max_ram_budget_mb.load(Ordering::Relaxed), 70);
+    }
+
+    #[test]
+    fn tab_cap_eviction_prefers_oldest_hibernated_and_protects_pinned_audible_active() {
+        let order = vec![
+            "t-pinned".to_string(),
+            "t-audible".to_string(),
+            "t-live".to_string(),
+            "t-hib".to_string(),
+            "t-active".to_string(),
+        ];
+        let mut meta = HashMap::new();
+        meta.insert(
+            "t-pinned".to_string(),
+            TabEvictionMeta { is_pinned: true, is_audible: false, is_hibernated: true },
+        );
+        meta.insert(
+            "t-audible".to_string(),
+            TabEvictionMeta { is_pinned: false, is_audible: true, is_hibernated: false },
+        );
+        meta.insert(
+            "t-live".to_string(),
+            TabEvictionMeta { is_pinned: false, is_audible: false, is_hibernated: false },
+        );
+        meta.insert(
+            "t-hib".to_string(),
+            TabEvictionMeta { is_pinned: false, is_audible: false, is_hibernated: true },
+        );
+        meta.insert(
+            "t-active".to_string(),
+            TabEvictionMeta { is_pinned: false, is_audible: false, is_hibernated: false },
+        );
+
+        assert_eq!(
+            select_eviction_candidate_for_tab_cap(&order, Some("t-active"), None, &meta),
+            Some("t-hib".to_string())
+        );
+
+        meta.get_mut("t-hib").expect("hib").is_hibernated = false;
+        assert_eq!(
+            select_eviction_candidate_for_tab_cap(&order, Some("t-active"), None, &meta),
+            Some("t-live".to_string())
+        );
+
+        let protected = vec!["t-pinned".to_string(), "t-audible".to_string(), "t-active".to_string()];
+        assert_eq!(
+            select_eviction_candidate_for_tab_cap(&protected, Some("t-active"), None, &meta),
+            None
+        );
     }
 }

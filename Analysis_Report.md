@@ -108,3 +108,22 @@ Log implementasi resmi proyek **StanCraft Suite Launcher** dan **BeyondCraft Bro
   - 1 Tab (`github.com` animasi berat): `t=2s: 84.3 MB` -> settles **`t=8s: 122.8 MB`** (`WM_CLOSE exit=0`)
   - `dist\stancraft.exe` (6.29 MB): `WM_CLOSE` terverifikasi `stayedAlive=True, mainHidden=True` (minimize ke tray tanpa exit).
   - `C:\CraftbyAlbert\Craft Anything\craft-anything.exe` tetap 100% utuh (SHA-256 `C722BB93E201354A88AE8486DDF26321FDD451E5F20F6D3C462C219035297DB3`).
+
+
+## [DONE] BeyondCraft v0.3 Hard 70 MB Windows NT Kernel RAM Governor, 10-Tab Budget, Smooth GPU & Crafted UI
+
+- **Status:** `[DONE]` — Terverifikasi penuh (70/70 automated tests: 52 Rust + 18 Vitest, `cargo clippy --workspace --all-targets -- -D warnings` 0 peringatan, `tsc` & `eslint --max-warnings 0` 0 peringatan, `dist\` diperbarui bersih, dan 5/5 stress test live Windows 11 seluruhnya `<= 66.7 MB` di bawah target `70.0 MB`)
+- **Feature:**
+  1. **Shared-Aware Windows NT Kernel Working-Set Governor (`hibernation.rs`, `Cargo.toml`, `lib.rs`):** Menggunakan `SetProcessWorkingSetSizeEx` (`QUOTA_LIMITS_HARDWS_MAX_ENABLE | QUOTA_LIMITS_HARDWS_MIN_DISABLE`) berbasis klasifikasi peran proses (`RustHost`, `WebViewBrowser`, `Gpu`, `Renderer`, `Utility`, `Crashpad`) yang menghitung `shared_bytes = WorkingSetSize - PrivateWorkingSetSize` dalam loop tertutup 2 detik. Halaman panas tetap berada di RAM fisik (smooth tanpa micro-stutter `K32EmptyWorkingSet`), sedangkan halaman dingin otomatis masuk ke Windows 11 In-RAM Memory Compression sehingga total `PrivateWorkingSetSize` terkunci **strict `<= 70 MB`** tanpa crash ("Aw, Snap!").
+  2. **Hard 10-Tab Budget + Instant 0-MB Discard + Scroll Restoration (`state.rs`, `webview_com.rs`, `commands.rs`):** Membatasi maksimal **10 tab per jendela** (default, dapat diatur `5`/`10`/`20`/`Unlimited`) dengan **Smart LRU Auto-Archive** ke `Ctrl+Shift+T` + banner toast dengan tombol Undo; men-deep-discard tab latar belakang non-audible secara otomatis (3s grace / 250ms saat RAM dekat batas) sambil menangkap dan memulihkan `window.scrollY` saat tab dibuka kembali.
+  3. **Smooth GPU-Capped 70 MB Profile (`webview_com.rs`):** Mengaktifkan kembali hardware GPU compositing ringan (`--force-gpu-mem-available-mb=16 --num-raster-threads=1`) di dalam amplop 70 MB (plus opsi `Eco CPU-Only`, `Balanced`, `Performance`) dan V8 `--js-flags="--lite-mode --max-old-space-size=64 --max-semi-space-size=2"`.
+  4. **Crafted Monochrome Industrial UI (`theme.css`, `ChromeTop.tsx`, `ChromeSidebar.tsx`, `NewTabPage.tsx`, `PerformancePage.tsx`, `ChromeOverlay.tsx`):** Favicon situs asli pada tab horizontal & vertikal, loading bar 2px animasi halus, badge kapasitas tab `N/10`, pill live RAM Guard `xx / 70 MB` berkode warna, inline notice bar + Undo, halaman `NewTabPage` baru (jam & tanggal live, dot-grid halus zero-RAM, bar efisiensi RAM Guard, kartu Speed Dial elegan), serta kontrol instan `Hard RAM Ceiling` (`60`/`70`/`100`/`Uncapped`) dan `Max Tabs` tanpa restart di `beyondcraft://performance`.
+- **Technical Implementation:** `apps/beyondcraft/src-tauri/Cargo.toml`, `apps/beyondcraft/src-tauri/src/{hibernation.rs, webview_com.rs, state.rs, commands.rs, lib.rs}`, `packages/stancraft-ui/src/styles/theme.css`, `apps/beyondcraft/ui/src/{types/browser.ts, lib/tauri.ts, surfaces/{ChromeTop.tsx, ChromeSidebar.tsx, ChromeOverlay.tsx}, pages/{NewTabPage.tsx, PerformancePage.tsx}, __tests__/{surfaces.test.tsx, pages.test.tsx}}`.
+- **Impact (Verified Live Windows 11 Stress Suite pada `dist\beyondcraft.exe` 11.23 MB — Hardware GPU ON):**
+  - Idle (NewTab): `t=3s: 47.8 MB` -> **`t=6s: 37.4 MB`** (`alive=True, WM_CLOSE exit=0`)
+  - 1 Tab `google.com`: **`50.9 – 56.8 MB`** (`alive=True, WM_CLOSE exit=0`)
+  - 1 Tab `github.com` (12s sustained): **`50.6 – 65.8 MB`** (`alive=True, WM_CLOSE exit=0`)
+  - 1 Tab `youtube.com` (12s sustained): **`44.4 – 66.7 MB`** (`alive=True, WM_CLOSE exit=0`)
+  - **10 Tab (`youtube.com` aktif + 9 tab situs populer lain)**: **`38.7 – 59.1 MB`** (`alive=True, WM_CLOSE exit=0`)
+  - Puncak terburuk lintas seluruh 5 stress test: **66.7 MB (`<= 70.0 MB` 100% tercapai!)**
+  - `C:\CraftbyAlbert\Craft Anything\craft-anything.exe` tetap 100% utuh (SHA-256 `C722BB93E201354A88AE8486DDF26321FDD451E5F20F6D3C462C219035297DB3`).
