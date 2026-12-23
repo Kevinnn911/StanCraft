@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { Badge, Button, Card } from "@stancraft/ui";
 import { formatBytes, type AppRuntimeCard, type ReleaseCheckResult } from "../lib/tauri";
+import beyondcraftIcon from "../assets/beyondcraft-icon.png";
 
 export interface AppCardProps {
   card: AppRuntimeCard;
@@ -30,7 +31,16 @@ export interface AppCardProps {
   onDelete: (appId: string) => void;
 }
 
-function renderAppIcon(iconKey: string): JSX.Element {
+function renderAppIcon(appId: string, iconKey: string): JSX.Element {
+  if (appId === "beyondcraft") {
+    return (
+      <img
+        src={beyondcraftIcon}
+        alt="BeyondCraft"
+        className="h-7 w-7 rounded object-contain"
+      />
+    );
+  }
   switch (iconKey) {
     case "globe":
       return <Globe className="h-4 w-4" />;
@@ -67,8 +77,8 @@ export function AppCard({
       <div>
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded border border-sc-border-strong bg-sc-bg text-sc-fg">
-              {renderAppIcon(entry.icon_key)}
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded border border-sc-border-strong bg-sc-bg text-sc-fg">
+              {renderAppIcon(entry.id, entry.icon_key)}
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2">

@@ -411,7 +411,7 @@ impl BrowserState {
         let width = 1320.0;
         let height = 840.0;
 
-        let window = tauri::window::WindowBuilder::new(app, &wid)
+        let mut window_builder = tauri::window::WindowBuilder::new(app, &wid)
             .title(if self.is_incognito {
                 "BeyondCraft (Incognito)"
             } else {
@@ -420,9 +420,11 @@ impl BrowserState {
             .inner_size(width, height)
             .min_inner_size(760.0, 520.0)
             .decorations(false)
-            .center()
-            .build()
-            .map_err(|e| e.to_string())?;
+            .center();
+        if let Some(icon) = app.default_window_icon().cloned() {
+            window_builder = window_builder.icon(icon).map_err(|e| e.to_string())?;
+        }
+        let window = window_builder.build().map_err(|e| e.to_string())?;
 
         // Mount Top Chrome, Sidebar, and Overlay child webviews using identical canonical env spec
         let top_builder = configure_webview_builder(

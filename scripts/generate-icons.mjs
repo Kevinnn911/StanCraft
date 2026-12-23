@@ -141,10 +141,8 @@ function renderIcon(size, variant) {
   return encodePngRgba(size, size, pixels);
 }
 
-for (const app of [
-  { name: "stancraft", dir: "apps/stancraft/src-tauri/icons" },
-  { name: "beyondcraft", dir: "apps/beyondcraft/src-tauri/icons" },
-]) {
+// BeyondCraft uses custom artwork in apps/beyondcraft/src-tauri/icons/; only regenerate StanCraft procedurally here.
+for (const app of [{ name: "stancraft", dir: "apps/stancraft/src-tauri/icons" }]) {
   fs.mkdirSync(app.dir, { recursive: true });
   const png32 = renderIcon(32, app.name);
   const png128 = renderIcon(128, app.name);

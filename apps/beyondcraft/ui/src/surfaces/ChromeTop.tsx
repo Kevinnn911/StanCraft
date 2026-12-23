@@ -29,6 +29,7 @@ import {
 } from "lucide-react";
 import { extractDomain, formatRam, type BeyondCraftApi } from "../lib/tauri";
 import type { Bookmark, BrowserWindowSnapshot, LayoutMode } from "../types/browser";
+import beyondcraftIcon from "../assets/beyondcraft-icon.png";
 
 export interface ChromeTopProps {
   snapshot: BrowserWindowSnapshot;
@@ -148,9 +149,11 @@ export function ChromeTop({ snapshot, bookmarks, api }: ChromeTopProps): JSX.Ele
           className="flex h-9 items-center gap-1 border-b border-sc-border bg-sc-bg px-2"
         >
           <div className="mr-1 flex shrink-0 items-center gap-1.5">
-            <div className="flex h-5 w-5 items-center justify-center rounded border border-sc-border-strong bg-sc-accent-bg font-mono text-2xs font-bold text-sc-accent-fg">
-              BC
-            </div>
+            <img
+              src={beyondcraftIcon}
+              alt="BeyondCraft"
+              className="h-5 w-5 shrink-0 rounded object-contain"
+            />
             {snapshot.is_incognito ? (
               <span className="rounded border border-sc-border-strong bg-sc-surface px-1.5 py-0.5 font-mono text-2xs text-sc-fg">
                 INCOGNITO

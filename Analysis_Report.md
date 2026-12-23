@@ -28,3 +28,14 @@ Log implementasi resmi proyek **StanCraft Suite Launcher** dan **BeyondCraft Bro
   - Ukuran total seluruh suite (Launcher + Browser + Loader DLL) hanya **19.43 MB** (jauh lebih ringkas dibanding Chrome/Edge/Firefox).
   - Footprint host live pada Windows 11 terukur sangat ringan: **35.9 MB** WorkingSet untuk `stancraft.exe` dan **42.0 MB** WorkingSet untuk `beyondcraft.exe` (dengan 5 WebView2 surface aktif).
   - Instalasi `Craft Anything v0.7.0` di `C:\CraftbyAlbert\Craft Anything\` terdeteksi otomatis oleh StanCraft dan terverifikasi 100% tidak berubah (SHA-256 `C722BB93E201354A88AE8486DDF26321FDD451E5F20F6D3C462C219035297DB3`).
+
+
+## [DONE] Custom BeyondCraft App Icon Integration
+
+- **Status:** `[DONE]` — Terverifikasi (typecheck, lint, 17 Vitest, 23 Rust tests, clippy clean, portable release rebuilt)
+- **Feature:** Integrasi ikon resmi BeyondCraft (artwork ubur-ubur vintage engraving di dalam squircle ungu indigo transparan anti-aliased) pada seluruh permukaan aplikasi.
+- **Technical Implementation:**
+  - Menghasilkan ikon RGBA transparan dengan superellipse alpha mask bersih (`apps/beyondcraft/src-tauri/icons/{32x32,128x128,128x128@2x,icon}.png` dan multi-res `icon.ico` 16–256px) serta menerapkannya eksplisit pada `WindowBuilder::icon` di `apps/beyondcraft/src-tauri/src/state.rs`.
+  - Memasang aset ikon di `ChromeTop.tsx`, `NewTabPage.tsx`, favicon `index.html` BeyondCraft, serta `AppCard.tsx` di StanCraft Launcher (`apps/stancraft/ui`).
+  - Memperbarui `scripts/generate-icons.mjs` agar tidak menimpa ikon custom BeyondCraft, dan membangun ulang `dist\stancraft.exe` (7.36 MB) & `dist\beyondcraft.exe` (12.01 MB).
+- **Impact:** Identitas visual BeyondCraft tampil konsisten dan tajam pada Windows Explorer, Taskbar, Alt+Tab, ChromeTop, New Tab Page, dan katalog StanCraft Launcher.

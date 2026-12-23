@@ -5,6 +5,7 @@ import { Cpu, Globe, Moon, Puzzle, Search, Settings, Shield } from "lucide-react
 import { Card } from "@stancraft/ui";
 import { formatRam, type BeyondCraftApi } from "../lib/tauri";
 import type { Bookmark, BrowserWindowSnapshot } from "../types/browser";
+import beyondcraftIcon from "../assets/beyondcraft-icon.png";
 
 const DEFAULT_SHORTCUTS = [
   { title: "Google", url: "https://www.google.com" },
@@ -44,9 +45,11 @@ export function NewTabPage({
     <div className="flex min-h-screen flex-col items-center justify-center bg-sc-bg px-6 py-12 text-sc-fg">
       <div className="w-full max-w-2xl space-y-8">
         <div className="text-center">
-          <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-md border border-sc-border-strong bg-sc-accent-bg font-mono text-sm font-bold text-sc-accent-fg">
-            BC
-          </div>
+          <img
+            src={beyondcraftIcon}
+            alt="BeyondCraft"
+            className="mx-auto mb-3 h-14 w-14 rounded-xl shadow-lg"
+          />
           <h1 className="text-xl font-semibold tracking-tight text-sc-fg">BeyondCraft</h1>
           <p className="mt-1 font-mono text-2xs uppercase tracking-widest text-sc-fg-muted">
             {snapshot.is_incognito
