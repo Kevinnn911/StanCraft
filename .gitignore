@@ -1,0 +1,25 @@
+# Build outputs
+target/
+dist/
+**/dist/
+**/out/
+
+# Node dependencies
+node_modules/
+**/node_modules/
+npm-debug.log*
+
+# Portable runtime data & local scratch
+.stancraft/
+.stancraft-root.json
+.superpowers/
+
+# Existing external binary folder (kept untouched on disk)
+Craft Anything/
+
+# SQLite journals & OS artifacts
+*.db-wal
+*.db-shm
+*.log
+.DS_Store
+Thumbs.db
