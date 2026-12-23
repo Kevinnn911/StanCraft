@@ -15,7 +15,7 @@ pub const CLEAN_CHROMIUM_USER_AGENT: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36";
 
 pub const CANONICAL_ADDITIONAL_ARGS: &str =
-    "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,msEdgeSidebarV2 --enable-gpu-rasterization --enable-zero-copy";
+    "--process-per-site --renderer-process-limit=4 --disable-gpu-shader-disk-cache --gpu-program-cache-size-kb=1024 --disable-background-networking --disable-component-update --disable-domain-reliability --disable-sync --no-pings --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,msEdgeSidebarV2,OptimizationHints,Translate,MediaRouter,CalculateNativeWinOcclusion,Prerender2";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WebViewEnvSpec {
@@ -192,8 +192,35 @@ pub fn set_webview_visible(_webview: &Webview, _visible: bool) {}
 pub fn raise_overlay_webview(_webview: &Webview) {}
 
 #[cfg(windows)]
+pub fn set_memory_usage_target_level(webview: &Webview, low: bool) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+    };
+    use windows::core::Interface;
+
+    let target = if low {
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+    } else {
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+    };
+    let _ = webview.with_webview(move |platform_wv| unsafe {
+        if let Ok(core) = platform_wv.controller().CoreWebView2() {
+            if let Ok(core19) = core.cast::<ICoreWebView2_19>() {
+                let _ = core19.SetMemoryUsageTargetLevel(target);
+            }
+        }
+    });
+}
+
+#[cfg(not(windows))]
+pub fn set_memory_usage_target_level(_webview: &Webview, _low: bool) {}
+
+#[cfg(windows)]
 pub fn suspend_tab_webview(webview: &Webview) {
-    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_3;
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2_19, ICoreWebView2_3, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+    };
     use webview2_com::TrySuspendCompletedHandler;
     use windows::core::Interface;
 
@@ -201,6 +228,9 @@ pub fn suspend_tab_webview(webview: &Webview) {
         let controller = platform_wv.controller();
         let _ = controller.SetIsVisible(false);
         if let Ok(core) = controller.CoreWebView2() {
+            if let Ok(core19) = core.cast::<ICoreWebView2_19>() {
+                let _ = core19.SetMemoryUsageTargetLevel(COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW);
+            }
             if let Ok(core3) = core.cast::<ICoreWebView2_3>() {
                 let handler = TrySuspendCompletedHandler::create(Box::new(|_res, _ok| Ok(())));
                 let _ = core3.TrySuspend(&handler);
@@ -213,15 +243,26 @@ pub fn suspend_tab_webview(webview: &Webview) {
 pub fn suspend_tab_webview(_webview: &Webview) {}
 
 #[cfg(windows)]
-pub fn resume_tab_webview(webview: &Webview) {
-    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_3;
+pub fn resume_tab_webview(webview: &Webview, keep_low_memory: bool) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2_19, ICoreWebView2_3, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+    };
     use windows::core::Interface;
 
-    let _ = webview.with_webview(|platform_wv| unsafe {
+    let level = if keep_low_memory {
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+    } else {
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+    };
+    let _ = webview.with_webview(move |platform_wv| unsafe {
         let controller = platform_wv.controller();
         if let Ok(core) = controller.CoreWebView2() {
             if let Ok(core3) = core.cast::<ICoreWebView2_3>() {
                 let _ = core3.Resume();
+            }
+            if let Ok(core19) = core.cast::<ICoreWebView2_19>() {
+                let _ = core19.SetMemoryUsageTargetLevel(level);
             }
         }
         let _ = controller.SetIsVisible(true);
@@ -229,7 +270,7 @@ pub fn resume_tab_webview(webview: &Webview) {
 }
 
 #[cfg(not(windows))]
-pub fn resume_tab_webview(_webview: &Webview) {}
+pub fn resume_tab_webview(_webview: &Webview, _keep_low_memory: bool) {}
 
 #[cfg(windows)]
 pub fn open_devtools_for_webview(webview: &Webview) {
@@ -1217,6 +1258,9 @@ mod tests {
         assert_eq!(top_spec.data_directory, profile_dir.join("webview2"));
         assert!(top_spec.user_agent.contains("Chrome/"));
         assert!(!top_spec.user_agent.contains("Edg/"));
+        assert!(top_spec.additional_browser_args.contains("--process-per-site"));
+        assert!(top_spec.additional_browser_args.contains("--renderer-process-limit=4"));
+        assert!(!top_spec.additional_browser_args.contains("--enable-gpu-rasterization"));
     }
 
     #[test]

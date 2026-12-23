@@ -9,8 +9,8 @@ use crate::layout::{compute_window_layout, LayoutMode, SidebarDrawer, WindowLayo
 use crate::storage::{BrowserDb, SavedTabRecord, WorkspaceRecord};
 use crate::webview_com::{
     attach_tab_com_hooks, build_canonical_env_spec, configure_webview_builder,
-    raise_overlay_webview, resume_tab_webview, set_webview_visible, suspend_tab_webview,
-    WebViewEnvSpec,
+    raise_overlay_webview, resume_tab_webview, set_memory_usage_target_level,
+    set_webview_visible, suspend_tab_webview, WebViewEnvSpec,
 };
 use serde::{Deserialize, Serialize};
 use stancraft_core::config::{load_config, SuiteConfig};
@@ -188,7 +188,7 @@ impl BrowserState {
             .ok()
             .flatten()
             .and_then(|v| v.parse::<u64>().ok())
-            .unwrap_or(600);
+            .unwrap_or(120);
 
         let google_suggest_enabled = db
             .get_setting("google_suggest_enabled")
@@ -352,18 +352,40 @@ impl BrowserState {
             let _ = top_wv.set_size(LogicalSize::new(computed.top_bar.width, computed.top_bar.height));
         }
 
-        // 2. Sidebar
-        if let Some(side_wv) = app.get_webview(&format!("{window_id}-sidebar")) {
-            if let Some(rect) = computed.sidebar {
-                let _ = side_wv.set_position(LogicalPosition::new(rect.x, rect.y));
-                let _ = side_wv.set_size(LogicalSize::new(rect.width, rect.height));
-                set_webview_visible(&side_wv, true);
+        // 2. Sidebar (lazy-mounted on first use; suspended immediately when hidden to save RAM)
+        let side_label = format!("{window_id}-sidebar");
+        if let Some(rect) = computed.sidebar {
+            let side_wv = if let Some(existing) = app.get_webview(&side_label) {
+                Some(existing)
+            } else if let Some(win) = app.get_window(window_id) {
+                let side_builder = configure_webview_builder(
+                    tauri::webview::WebviewBuilder::new(
+                        &side_label,
+                        WebviewUrl::App(PathBuf::from(format!(
+                            "index.html#/chrome-sidebar?win={window_id}"
+                        ))),
+                    ),
+                    &self.env_spec,
+                );
+                win.add_child(
+                    side_builder,
+                    LogicalPosition::new(rect.x, rect.y),
+                    LogicalSize::new(rect.width, rect.height),
+                )
+                .ok()
             } else {
-                set_webview_visible(&side_wv, false);
+                None
+            };
+            if let Some(wv) = side_wv {
+                let _ = wv.set_position(LogicalPosition::new(rect.x, rect.y));
+                let _ = wv.set_size(LogicalSize::new(rect.width, rect.height));
+                resume_tab_webview(&wv, true);
             }
+        } else if let Some(side_wv) = app.get_webview(&side_label) {
+            suspend_tab_webview(&side_wv);
         }
 
-        // 3. Tabs (hide all non-visible; position primary & optional split pane; temporarily yield when overlay open)
+        // 3. Tabs (active & split stay NORMAL; background tabs immediately switch to LOW memory target)
         let overlay_open = computed.overlay.is_some();
         for tid in &tab_order {
             if let Some(tab_wv) = app.get_webview(tid) {
@@ -371,6 +393,7 @@ impl BrowserState {
                     let r = computed.primary_content;
                     let _ = tab_wv.set_position(LogicalPosition::new(r.x, r.y));
                     let _ = tab_wv.set_size(LogicalSize::new(r.width, r.height));
+                    set_memory_usage_target_level(&tab_wv, false);
                     set_webview_visible(&tab_wv, true);
                 } else if !overlay_open
                     && split_tab.as_deref() == Some(tid.as_str())
@@ -379,26 +402,50 @@ impl BrowserState {
                     let r = computed.secondary_content.expect("split rect");
                     let _ = tab_wv.set_position(LogicalPosition::new(r.x, r.y));
                     let _ = tab_wv.set_size(LogicalSize::new(r.width, r.height));
+                    set_memory_usage_target_level(&tab_wv, false);
                     set_webview_visible(&tab_wv, true);
                 } else {
                     set_webview_visible(&tab_wv, false);
+                    set_memory_usage_target_level(&tab_wv, true);
                 }
             }
         }
 
-        // 4. Overlay surface (guaranteed zero HWND airspace clipping; keep typing focus in ChromeTop for Omnibox)
-        if let Some(ov_wv) = app.get_webview(&format!("{window_id}-overlay")) {
-            if let Some(rect) = computed.overlay {
-                let _ = ov_wv.set_position(LogicalPosition::new(rect.x, rect.y));
-                let _ = ov_wv.set_size(LogicalSize::new(rect.width, rect.height));
-                set_webview_visible(&ov_wv, true);
-                raise_overlay_webview(&ov_wv);
-                if overlay_kind != OverlayKind::Omnibox {
-                    let _ = ov_wv.set_focus();
-                }
+        // 4. Overlay surface (lazy-mounted on first use; suspended immediately when closed to save RAM)
+        let ov_label = format!("{window_id}-overlay");
+        if let Some(rect) = computed.overlay {
+            let ov_wv = if let Some(existing) = app.get_webview(&ov_label) {
+                Some(existing)
+            } else if let Some(win) = app.get_window(window_id) {
+                let overlay_builder = configure_webview_builder(
+                    tauri::webview::WebviewBuilder::new(
+                        &ov_label,
+                        WebviewUrl::App(PathBuf::from(format!(
+                            "index.html#/chrome-overlay?win={window_id}"
+                        ))),
+                    ),
+                    &self.env_spec,
+                );
+                win.add_child(
+                    overlay_builder,
+                    LogicalPosition::new(rect.x, rect.y),
+                    LogicalSize::new(rect.width, rect.height),
+                )
+                .ok()
             } else {
-                set_webview_visible(&ov_wv, false);
+                None
+            };
+            if let Some(wv) = ov_wv {
+                let _ = wv.set_position(LogicalPosition::new(rect.x, rect.y));
+                let _ = wv.set_size(LogicalSize::new(rect.width, rect.height));
+                resume_tab_webview(&wv, true);
+                raise_overlay_webview(&wv);
+                if overlay_kind != OverlayKind::Omnibox {
+                    let _ = wv.set_focus();
+                }
             }
+        } else if let Some(ov_wv) = app.get_webview(&ov_label) {
+            suspend_tab_webview(&ov_wv);
         }
     }
 
@@ -426,7 +473,7 @@ impl BrowserState {
         }
         let window = window_builder.build().map_err(|e| e.to_string())?;
 
-        // Mount Top Chrome, Sidebar, and Overlay child webviews using identical canonical env spec
+        // Mount only Top Chrome eagerly (with LOW memory target); Sidebar and Overlay are lazy-mounted on demand!
         let top_builder = configure_webview_builder(
             tauri::webview::WebviewBuilder::new(
                 format!("{wid}-top"),
@@ -434,49 +481,14 @@ impl BrowserState {
             ),
             &self.env_spec,
         );
-        window
+        let top_wv = window
             .add_child(
                 top_builder,
                 LogicalPosition::new(0.0, 0.0),
                 LogicalSize::new(width, 106.0),
             )
             .map_err(|e| e.to_string())?;
-
-        let side_builder = configure_webview_builder(
-            tauri::webview::WebviewBuilder::new(
-                format!("{wid}-sidebar"),
-                WebviewUrl::App(PathBuf::from(format!(
-                    "index.html#/chrome-sidebar?win={wid}"
-                ))),
-            ),
-            &self.env_spec,
-        );
-        let side_wv = window
-            .add_child(
-                side_builder,
-                LogicalPosition::new(0.0, 106.0),
-                LogicalSize::new(240.0, height - 106.0),
-            )
-            .map_err(|e| e.to_string())?;
-        set_webview_visible(&side_wv, false);
-
-        let overlay_builder = configure_webview_builder(
-            tauri::webview::WebviewBuilder::new(
-                format!("{wid}-overlay"),
-                WebviewUrl::App(PathBuf::from(format!(
-                    "index.html#/chrome-overlay?win={wid}"
-                ))),
-            ),
-            &self.env_spec,
-        );
-        let ov_wv = window
-            .add_child(
-                overlay_builder,
-                LogicalPosition::new(0.0, 106.0),
-                LogicalSize::new(width, height - 106.0),
-            )
-            .map_err(|e| e.to_string())?;
-        set_webview_visible(&ov_wv, false);
+        set_memory_usage_target_level(&top_wv, true);
 
         {
             let mut windows = self.windows.lock().expect("windows");
@@ -542,8 +554,14 @@ impl BrowserState {
         } else {
             initial_urls
         };
-        for url in urls {
-            let _ = self.open_tab(app, &wid, &url, None, true);
+        let last_idx = urls.len().saturating_sub(1);
+        for (idx, url) in urls.into_iter().enumerate() {
+            let is_active = idx == last_idx;
+            if let Ok(tid) = self.open_tab(app, &wid, &url, None, is_active) {
+                if !is_active {
+                    let _ = self.hibernate_tab(app, &tid);
+                }
+            }
         }
 
         self.sync_window_layout(app, &wid);
@@ -652,7 +670,7 @@ impl BrowserState {
 
         if was_hibernated {
             if let Some(wv) = app.get_webview(tab_id) {
-                resume_tab_webview(&wv);
+                resume_tab_webview(&wv, false);
             }
         }
 

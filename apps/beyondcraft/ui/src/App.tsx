@@ -78,19 +78,24 @@ export function App({ api = browserApi }: { api?: BeyondCraftApi }): JSX.Element
       })
       .catch(() => {});
 
-    const interval = window.setInterval(() => {
-      void api
-        .getWindowSnapshot(loc.windowId)
-        .then((next) => active && setSnapshot(next))
-        .catch(() => {});
-    }, 4000);
+    const shouldPoll = loc.route === "chrome-top" || loc.route === "performance";
+    const interval = shouldPoll
+      ? window.setInterval(() => {
+          void api
+            .getWindowSnapshot(loc.windowId)
+            .then((next) => active && setSnapshot(next))
+            .catch(() => {});
+        }, 5000)
+      : null;
 
     return () => {
       active = false;
       unlisten?.();
-      window.clearInterval(interval);
+      if (interval !== null) {
+        window.clearInterval(interval);
+      }
     };
-  }, [api, loc.windowId, refreshAll]);
+  }, [api, loc.route, loc.windowId, refreshAll]);
 
   if (!snapshot) {
     return (

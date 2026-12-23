@@ -70,3 +70,23 @@ Catatan bug, root cause, dan resolusi teknis selama pengembangan dan verifikasi.
   2. `cargo build --release` tanpa fitur `tauri/custom-protocol` menyebabkan Tauri mengompilasi biner rilis dengan `cfg(dev)` aktif sehingga mencoba memuat `http://localhost:1420` / `http://localhost:1421` alih-alih aset UI tersemat (`http://tauri.localhost`).
 - **Solution:** Menambahkan `connect-src 'self' ipc: http://ipc.localhost https://ipc.localhost` pada kedua `tauri.conf.json`, mendeklarasikan `[features] custom-protocol = ["tauri/custom-protocol"]` di kedua `Cargo.toml`, menyelaraskan `cfg!(dev)` di `navigate_omnibox`, dan menjalankan `cargo build --release --features custom-protocol` di `scripts/package-portable.ps1`. Terverifikasi live via CDP (`http://tauri.localhost/`) dan pembuatan otomatis `.stancraft\registry.json`.
 - **Target Deadline:** 2026-12-23 (Selesai)
+
+
+### 7. Lonjakan RAM BeyondCraft (~880-900 MB) akibat Eager Chrome WebViews, GPU Tile Bloat, & WorkingSet Double-Counting
+- **[PRIORITY]:** P1 (Performance)
+- **Location:** `apps/beyondcraft/src-tauri/src/{hibernation.rs, webview_com.rs, state.rs}`, `apps/beyondcraft/src-tauri/Cargo.toml`, `apps/beyondcraft/ui/src/{App.tsx, pages/PerformancePage.tsx}`
+- **Severity:** High
+- **Status:** RESOLVED
+- **Root Cause:**
+  1. `hibernation.rs` memakai `sysinfo::Process::memory()` (Total Working Set), sehingga mengalkulasi ulang shared read-only DLL (`msedge.dll`) untuk setiap 11 proses anak (~880 MB inflasi).
+  2. Flag `--enable-gpu-rasterization --enable-zero-copy` mendorong `gpu-process` hingga 250.4 MB Private.
+  3. `{wid}-sidebar` dan `{wid}-overlay` dibuat secara eager saat startup meski tersembunyi (+2 proses renderer ~110-150 MB).
+  4. Ketiadaan `--process-per-site` & `--renderer-process-limit=4` memicu proses renderer terpisah untuk setiap surface internal.
+  5. Tab latar belakang tidak langsung diturunkan ke `COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW` saat berpindah tab dan timeout default hibernasi terlalu lama (600s).
+- **Solution:**
+  1. Menggunakan Win32 `GetProcessMemoryInfo` (`PROCESS_MEMORY_COUNTERS_EX2::PrivateWorkingSetSize`) yang cocok 1-ke-1 dengan Windows Task Manager, ditambah cache 2 detik dan polling hanya pada route `chrome-top`/`performance`.
+  2. Lazy-mount `{wid}-sidebar` dan `{wid}-overlay` hanya saat dibuka, serta langsung memanggil `TrySuspend` + `SetMemoryUsageTargetLevel(LOW)` ketika ditutup.
+  3. Menerapkan `CANONICAL_ADDITIONAL_ARGS` ultra-hemat (`--process-per-site --renderer-process-limit=4 --gpu-program-cache-size-kb=1024 --disable-gpu-shader-disk-cache` + menonaktifkan fitur bloat Chromium/Edge, menghapus `--enable-gpu-rasterization --enable-zero-copy`).
+  4. Menerapkan `ICoreWebView2_19::SetMemoryUsageTargetLevel(LOW)` segera pada setiap tab latar belakang & `{wid}-top`, men-hibernate tab non-aktif saat session restore, serta menurunkan default auto-hibernation timeout ke 120 detik (2 menit).
+- **Verified Benchmark (Windows 11 Live):** Idle/NewTab turun menjadi **95.9 MB** total Private Working Set (7 proses, Rust Host **6.8 MB**, GPU **35.8 MB**); 3 tab aktif (NewTab + Google background + GitHub homepage) hanya **366.9 MB** total dengan tab Google di latar belakang menyusut ke **3.1 MB**.
+- **Target Deadline:** 2026-12-23 (Selesai)

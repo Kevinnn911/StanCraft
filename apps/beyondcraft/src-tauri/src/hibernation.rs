@@ -1,9 +1,12 @@
 // File: apps/beyondcraft/src-tauri/src/hibernation.rs
 
 use serde::{Deserialize, Serialize};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 
 const ESTIMATED_RAM_PER_HIBERNATED_TAB_BYTES: u64 = 95 * 1024 * 1024;
+const MEMORY_CACHE_TTL: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HibernationCandidateInput {
@@ -48,12 +51,73 @@ pub fn select_hibernation_candidates(
         .collect()
 }
 
-pub fn collect_browser_memory_snapshot(
-    active_tabs: usize,
-    hibernated_tabs: usize,
-    total_tabs: usize,
-) -> BrowserMemorySnapshot {
-    let self_pid = Pid::from_u32(std::process::id());
+/// Queries true Windows Private Working Set (matching Task Manager's "Memory" column,
+/// without double-counting shared read-only DLLs like `msedge.dll` across child processes).
+#[cfg(windows)]
+fn query_process_private_working_set(pid: u32) -> Option<u64> {
+    use std::mem::size_of;
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::ProcessStatus::{
+        GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX2,
+    };
+    use windows::Win32::System::Threading::{
+        OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut counters = PROCESS_MEMORY_COUNTERS_EX2 {
+            cb: size_of::<PROCESS_MEMORY_COUNTERS_EX2>() as u32,
+            ..Default::default()
+        };
+        let res = GetProcessMemoryInfo(
+            handle,
+            (&mut counters as *mut PROCESS_MEMORY_COUNTERS_EX2).cast::<PROCESS_MEMORY_COUNTERS>(),
+            size_of::<PROCESS_MEMORY_COUNTERS_EX2>() as u32,
+        );
+        let _ = CloseHandle(handle);
+        if res.is_ok() {
+            if counters.PrivateWorkingSetSize > 0 {
+                return Some(counters.PrivateWorkingSetSize as u64);
+            }
+            if counters.PrivateUsage > 0 {
+                return Some(counters.PrivateUsage as u64);
+            }
+        }
+        None
+    }
+}
+
+#[cfg(not(windows))]
+fn query_process_private_working_set(_pid: u32) -> Option<u64> {
+    None
+}
+
+struct CachedMemorySample {
+    sampled_at: Instant,
+    host_memory_bytes: u64,
+    webview_memory_bytes: u64,
+    webview_process_count: usize,
+}
+
+static MEMORY_CACHE: OnceLock<Mutex<Option<CachedMemorySample>>> = OnceLock::new();
+
+fn sample_process_tree_memory() -> (u64, u64, usize) {
+    let cache = MEMORY_CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(guard) = cache.lock() {
+        if let Some(entry) = guard.as_ref() {
+            if entry.sampled_at.elapsed() < MEMORY_CACHE_TTL {
+                return (
+                    entry.host_memory_bytes,
+                    entry.webview_memory_bytes,
+                    entry.webview_process_count,
+                );
+            }
+        }
+    }
+
+    let self_pid_u32 = std::process::id();
+    let self_pid = Pid::from_u32(self_pid_u32);
     let mut sys = System::new();
     sys.refresh_processes_specifics(
         ProcessesToUpdate::All,
@@ -61,12 +125,10 @@ pub fn collect_browser_memory_snapshot(
         ProcessRefreshKind::nothing().with_memory(),
     );
 
-    let host_memory_bytes = sys
-        .process(self_pid)
-        .map(|p| p.memory())
+    let host_memory_bytes = query_process_private_working_set(self_pid_u32)
+        .or_else(|| sys.process(self_pid).map(|p| p.memory()))
         .unwrap_or(0);
 
-    // Sum all msedgewebview2.exe processes belonging to our process tree (or matching our profile)
     let mut tree_pids = std::collections::HashSet::new();
     tree_pids.insert(self_pid);
     for _ in 0..4 {
@@ -91,10 +153,32 @@ pub fn collect_browser_memory_snapshot(
         }
         let pname = proc_info.name().to_string_lossy();
         if tree_pids.contains(pid) && pname.eq_ignore_ascii_case("msedgewebview2.exe") {
-            webview_memory_bytes = webview_memory_bytes.saturating_add(proc_info.memory());
+            let mem = query_process_private_working_set(pid.as_u32())
+                .unwrap_or_else(|| proc_info.memory());
+            webview_memory_bytes = webview_memory_bytes.saturating_add(mem);
             webview_process_count += 1;
         }
     }
+
+    if let Ok(mut guard) = cache.lock() {
+        *guard = Some(CachedMemorySample {
+            sampled_at: Instant::now(),
+            host_memory_bytes,
+            webview_memory_bytes,
+            webview_process_count,
+        });
+    }
+
+    (host_memory_bytes, webview_memory_bytes, webview_process_count)
+}
+
+pub fn collect_browser_memory_snapshot(
+    active_tabs: usize,
+    hibernated_tabs: usize,
+    total_tabs: usize,
+) -> BrowserMemorySnapshot {
+    let (host_memory_bytes, webview_memory_bytes, webview_process_count) =
+        sample_process_tree_memory();
 
     BrowserMemorySnapshot {
         total_memory_bytes: host_memory_bytes.saturating_add(webview_memory_bytes),
@@ -165,5 +249,12 @@ mod tests {
 
         assert_eq!(select_hibernation_candidates(&tabs, 600), vec!["eligible"]);
         assert!(select_hibernation_candidates(&tabs, 0).is_empty());
+    }
+
+    #[test]
+    fn collect_browser_memory_snapshot_reports_non_zero_private_host_memory() {
+        let snap = collect_browser_memory_snapshot(1, 0, 1);
+        assert!(snap.host_memory_bytes > 0);
+        assert!(snap.total_memory_bytes >= snap.host_memory_bytes);
     }
 }

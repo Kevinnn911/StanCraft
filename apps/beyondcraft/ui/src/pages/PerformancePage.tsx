@@ -7,6 +7,7 @@ import type { BrowserWindowSnapshot } from "../types/browser";
 
 const TIMEOUT_OPTIONS = [
   { secs: 60, label: "1 min" },
+  { secs: 120, label: "2 min" },
   { secs: 300, label: "5 min" },
   { secs: 600, label: "10 min" },
   { secs: 1800, label: "30 min" },
