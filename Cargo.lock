@@ -184,9 +184,15 @@ dependencies = [
  "serde",
  "serde_json",
  "stancraft-core",
+ "sysinfo",
+ "tauri",
+ "tauri-build",
  "tempfile",
+ "tokio",
  "url",
  "uuid",
+ "webview2-com",
+ "windows 0.62.2",
  "zip",
 ]
 

@@ -1,0 +1,987 @@
+// File: apps/beyondcraft/src-tauri/src/commands.rs
+
+use crate::adblock::{ShieldEngine, ShieldStats};
+use crate::extensions::{
+    download_crx3_from_cws, extract_extension_id, install_crx3_bytes, install_unpacked_folder,
+    list_installed_extensions, parse_userscript_header, ExtensionManifestSummary,
+};
+use crate::importer::{
+    detect_local_browsers, import_bookmarks_from_file, DetectedBrowserProfile, ImportSummary,
+};
+use crate::layout::{LayoutMode, SidebarDrawer};
+use crate::omnibox::{classify_input, fetch_google_suggestions, OmniboxAction, OmniboxSuggestion};
+use crate::profiles::{create_profile, list_profiles, ProfileInfo};
+use crate::state::{BrowserState, BrowserWindowSnapshot, OverlayKind};
+use crate::storage::{Bookmark, DownloadRecord, HistoryEntry, UserscriptRecord, WorkspaceRecord};
+use crate::webview_com::{
+    add_profile_extension_to_webview, find_in_tab_webview, navigate_back_webview,
+    navigate_forward_webview, open_devtools_for_webview, reload_webview,
+    remove_profile_extension_from_webview, set_muted_for_webview,
+    set_profile_extension_enabled_on_webview, set_zoom_for_webview,
+};
+use chrono::Utc;
+use stancraft_core::config::{save_config, SuiteConfig};
+use std::path::PathBuf;
+use std::process::Command;
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use tauri::{AppHandle, Manager, State};
+use uuid::Uuid;
+
+fn resolve_window_id(state: &BrowserState, window_id: Option<String>) -> Result<String, String> {
+    if let Some(wid) = window_id.filter(|s| !s.is_empty()) {
+        return Ok(wid);
+    }
+    state
+        .windows
+        .lock()
+        .expect("windows")
+        .keys()
+        .next()
+        .cloned()
+        .ok_or_else(|| "No active BeyondCraft window".to_string())
+}
+
+#[tauri::command]
+pub fn get_window_snapshot(
+    state: State<'_, Arc<BrowserState>>,
+    window_id: Option<String>,
+) -> Result<BrowserWindowSnapshot, String> {
+    let wid = resolve_window_id(&state, window_id)?;
+    state
+        .build_window_snapshot(&wid)
+        .ok_or_else(|| format!("Window snapshot unavailable for {wid}"))
+}
+
+#[tauri::command]
+pub fn open_tab(
+    app: AppHandle,
+    state: State<'_, Arc<BrowserState>>,
+    window_id: Option<String>,
+    url: Option<String>,
+    workspace_id: Option<String>,
+    activate: Option<bool>,
+) -> Result<String, String> {
+    let wid = resolve_window_id(&state, window_id)?;
+    let target = url.unwrap_or_else(|| "beyondcraft://newtab".to_string());
+    state.open_tab(&app, &wid, &target, workspace_id, activate.unwrap_or(true))
+}
+
+#[tauri::command]
+pub fn activate_tab(
+    app: AppHandle,
+    state: State<'_, Arc<BrowserState>>,
+    window_id: Option<String>,
+    tab_id: String,
+) -> Result<(), String> {
+    let wid = resolve_window_id(&state, window_id)?;
+    state.activate_tab(&app, &wid, &tab_id);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn close_tab(
+    app: AppHandle,
+    state: State<'_, Arc<BrowserState>>,
+    window_id: Option<String>,
+    tab_id: String,
+) -> Result<(), String> {
+    let wid = resolve_window_id(&state, window_id)?;
+    state.close_tab(&app, &wid, &tab_id);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn reopen_closed_tab(
+    app: AppHandle,
+    state: State<'_, Arc<BrowserState>>,
+    window_id: Option<String>,
+) -> Result<Option<String>, String> {
+    let wid = resolve_window_id(&state, window_id)?;
+    let popped = state.closed_tabs.lock().expect("closed").pop();
+    if let Some(entry) = popped {
+        let tid = state.open_tab(&app, &wid, &entry.url, Some(entry.workspace_id), true)?;
+        Ok(Some(tid))
+    } else {
+        Ok(None)
+    }
+}
+
+#[tauri::command]
+pub fn navigate_omnibox(
+    app: AppHandle,
+    state: State<'_, Arc<BrowserState>>,
+    window_id: Option<String>,
+    tab_id: Option<String>,
+    input: String,
+) -> Result<String, String> {
+    let wid = resolve_window_id(&state, window_id)?;
+    let engine = state.default_search_engine.read().expect("engine").clone();
+    let action = classify_input(&input, &engine).map_err(|e| e.to_string())?;
+    let target_url = match action {
+        OmniboxAction::Navigate { url } => url,
+        OmniboxAction::Search { url, .. } => url,
+        OmniboxAction::InternalPage { url, .. } => url,
+    };
+
+    let active_tid = tab_id.or_else(|| {
+        state
+            .windows
+            .lock()
+            .expect("wins")
+            .get(&wid)
+            .and_then(|w| w.active_tab_id.clone())
+    });
+
+    if let Some(tid) = active_tid {
+        if let Some(wv) = app.get_webview(&tid) {
+            if BrowserState::is_internal_url(&target_url) {
+                let page = target_url
+                    .strip_prefix("beyondcraft://")
+                    .unwrap_or("newtab")
+                    .trim_matches('/');
+                let js = format!("window.location.href = 'index.html#/{page}';");
+                let _ = wv.eval(&js);
+                // Re-navigate cleanly by recreating or routing internal app URL
+                if let Ok(app_url) = url::Url::parse(&format!("http://tauri.localhost/index.html#/{page}")) {
+                    let _ = wv.navigate(app_url);
+                }
+            } else if let Ok(parsed) = url::Url::parse(&target_url) {
+                let _ = wv.navigate(parsed);
+            }
+        }
+        if let Ok(mut tabs) = state.tabs.lock() {
+            if let Some(t) = tabs.get_mut(&tid) {
+                t.snapshot.url = target_url.clone();
+                t.snapshot.is_hibernated = false;
+                t.snapshot.is_loading = !BrowserState::is_internal_url(&target_url);
+                if BrowserState::is_internal_url(&target_url) {
+                    let p = target_url.strip_prefix("beyondcraft://").unwrap_or("newtab");
+                    t.snapshot.title = if p == "newtab" {
+                        "New Tab".to_string()
+                    } else {
+                        format!("BeyondCraft · {p}")
+                    };
+                }
+            }
+        }
+        if let Ok(mut wins) = state.windows.lock() {
+            if let Some(w) = wins.get_mut(&wid) {
+                w.overlay = OverlayKind::None;
+                w.omnibox_query.clear();
+            }
+        }
+        state.sync_window_layout(&app, &wid);
+        state.emit_window_state(&app, &wid);
+        state.persist_session();
+    } else {
+        let _ = state.open_tab(&app, &wid, &target_url, None, true)?;
+    }
+
+    Ok(target_url)
+}
+
+#[tauri::command]
+pub async fn get_omnibox_suggestions(
+    state: State<'_, Arc<BrowserState>>,
+    window_id: Option<String>,
+    query: String,
+) -> Result<Vec<OmniboxSuggestion>, String> {
+    if let Ok(wid) = resolve_window_id(&state, window_id) {
+        if let Ok(mut wins) = state.windows.lock() {
+            if let Some(w) = wins.get_mut(&wid) {
+                w.omnibox_query = query.clone();
+            }
+        }
+    }
+
+    let mut out = Vec::new();
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return Ok(out);
+    }
+
+    // 1. Open tabs fuzzy match
+    {
+        let lower = trimmed.to_ascii_lowercase();
+        let tabs = state.tabs.lock().expect("tabs");
+        for t in tabs.values() {
+            if t.snapshot.title.to_ascii_lowercase().contains(&lower)
+                || t.snapshot.url.to_ascii_lowercase().contains(&lower)
+            {
+                out.push(OmniboxSuggestion {
+                    kind: "tab".to_string(),
+                    label: t.snapshot.title.clone(),
+                    url: t.snapshot.url.clone(),
+                    detail: "Switch to open tab".to_string(),
+                });
+            }
+        }
+    }
+
+    // 2. Bookmarks & History from SQLite
+    if let Ok(local) = state.db.search_bookmarks_and_history(trimmed, 6) {
+        for item in local {
+            if !out.iter().any(|s| s.url == item.url) {
+                out.push(OmniboxSuggestion {
+                    kind: item.kind.clone(),
+                    label: item.title,
+                    url: item.url.clone(),
+                    detail: item.url,
+                });
+            }
+        }
+    }
+
+    // 3. Google live autocomplete (if enabled)
+    let suggest_on = *state.google_suggest_enabled.read().expect("suggest");
+    if suggest_on {
+        let suggestions = fetch_google_suggestions(trimmed).await;
+        for s in suggestions {
+            let encoded: String = url::form_urlencoded::byte_serialize(s.as_bytes()).collect();
+            out.push(OmniboxSuggestion {
+                kind: "search".to_string(),
+                label: s,
+                url: format!("https://www.google.com/search?q={encoded}"),
+                detail: "Google Search".to_string(),
+            });
+        }
+    }
+
+    out.truncate(10);
+    Ok(out)
+}
+
+#[tauri::command]
+pub fn tab_go_back(app: AppHandle, tab_id: String) -> Result<(), String> {
+    if let Some(wv) = app.get_webview(&tab_id) {
+        navigate_back_webview(&wv);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn tab_go_forward(app: AppHandle, tab_id: String) -> Result<(), String> {
+    if let Some(wv) = app.get_webview(&tab_id) {
+        navigate_forward_webview(&wv);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn tab_reload(app: AppHandle, tab_id: String) -> Result<(), String> {
+    if let Some(wv) = app.get_webview(&tab_id) {
+        reload_webview(&wv);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn tab_toggle_pin(
+    app: AppHandle,
+    state: State<'_, Arc<BrowserState>>,
+    window_id: Option<String>,
+    tab_id: String,
+) -> Result<(), String> {
+    let wid = resolve_window_id(&state, window_id)?;
+    if let Ok(mut tabs) = state.tabs.lock() {
+        if let Some(t) = tabs.get_mut(&tab_id) {
+            t.snapshot.is_pinned = !t.snapshot.is_pinned;
+        }
+    }
+    state.emit_window_state(&app, &wid);
+    state.persist_session();
+    Ok(())
+}
+
+#[tauri::command]
+pub fn tab_toggle_mute(
+    app: AppHandle,
+    state: State<'_, Arc<BrowserState>>,
+    window_id: Option<String>,
+    tab_id: String,
+) -> Result<(), String> {
+    let wid = resolve_window_id(&state, window_id)?;
+    let next = {
+        let mut tabs = state.tabs.lock().expect("tabs");
+        if let Some(t) = tabs.get_mut(&tab_id) {
+            t.snapshot.is_muted = !t.snapshot.is_muted;
+            Some(t.snapshot.is_muted)
+        } else {
+            None
+        }
+    };
+    if let (Some(muted), Some(wv)) = (next, app.get_webview(&tab_id)) {
+        set_muted_for_webview(&wv, muted);
+    }
+    state.emit_window_state(&app, &wid);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn tab_set_zoom(
+    app: AppHandle,
+    state: State<'_, Arc<BrowserState>>,
+    window_id: Option<String>,
+    tab_id: String,
+    zoom: f64,
+) -> Result<(), String> {
+    let wid = resolve_window_id(&state, window_id)?;
+    let clamped = zoom.clamp(0.5, 3.0);
+    if let Ok(mut tabs) = state.tabs.lock() {
+        if let Some(t) = tabs.get_mut(&tab_id) {
+            t.snapshot.zoom_factor = clamped;
+        }
+    }
+    if let Some(wv) = app.get_webview(&tab_id) {
+        set_zoom_for_webview(&wv, clamped);
+    }
+    state.emit_window_state(&app, &wid);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn tab_open_devtools(app: AppHandle, tab_id: String) -> Result<(), String> {
+    if let Some(wv) = app.get_webview(&tab_id) {
+        open_devtools_for_webview(&wv);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn tab_find_in_page(
+    app: AppHandle,
+    state: State<'_, Arc<BrowserState>>,
+    window_id: Option<String>,
+    query: String,
+    backwards: Option<bool>,
+) -> Result<(), String> {
+    let wid = resolve_window_id(&state, window_id)?;
+    let tid = state
+        .windows
+        .lock()
+        .expect("wins")
+        .get(&wid)
+        .and_then(|w| w.active_tab_id.clone());
+    if let Some(id) = tid {
+        if let Some(wv) = app.get_webview(&id) {
+            find_in_tab_webview(&wv, &query, backwards.unwrap_or(false));
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn hibernate_tab(
+    app: AppHandle,
+    state: State<'_, Arc<BrowserState>>,
+    tab_id: String,
+) -> Result<bool, String> {
+    Ok(state.hibernate_tab(&app, &tab_id))
+}
+
+#[tauri::command]
+pub fn hibernate_all_idle_tabs(
+    app: AppHandle,
+    state: State<'_, Arc<BrowserState>>,
+) -> Result<usize, String> {
+    Ok(state.run_auto_hibernation(&app, true))
+}
+
+#[tauri::command]
+pub fn set_layout_mode(
+    app: AppHandle,
+    state: State<'_, Arc<BrowserState>>,
+    window_id: Option<String>,
+    mode: LayoutMode,
+) -> Result<(), String> {
+    let wid = resolve_window_id(&state, window_id)?;
+    if let Ok(mut wins) = state.windows.lock() {
+        if let Some(w) = wins.get_mut(&wid) {
+            w.layout_mode = mode;
+        }
+    }
+    state.sync_window_layout(&app, &wid);
+    state.emit_window_state(&app, &wid);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn toggle_bookmarks_bar(
+    app: AppHandle,
+    state: State<'_, Arc<BrowserState>>,
+    window_id: Option<String>,
+) -> Result<(), String> {
+    let wid = resolve_window_id(&state, window_id)?;
+    if let Ok(mut wins) = state.windows.lock() {
+        if let Some(w) = wins.get_mut(&wid) {
+            w.show_bookmarks_bar = !w.show_bookmarks_bar;
+        }
+    }
+    state.sync_window_layout(&app, &wid);
+    state.emit_window_state(&app, &wid);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_sidebar_drawer(
+    app: AppHandle,
+    state: State<'_, Arc<BrowserState>>,
+    window_id: Option<String>,
+    drawer: SidebarDrawer,
+) -> Result<(), String> {
+    let wid = resolve_window_id(&state, window_id)?;
+    if let Ok(mut wins) = state.windows.lock() {
+        if let Some(w) = wins.get_mut(&wid) {
+            w.drawer = if w.drawer == drawer {
+                SidebarDrawer::None
+            } else {
+                drawer
+            };
+        }
+    }
+    state.sync_window_layout(&app, &wid);
+    state.emit_window_state(&app, &wid);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_overlay(
+    app: AppHandle,
+    state: State<'_, Arc<BrowserState>>,
+    window_id: Option<String>,
+    overlay: OverlayKind,
+    omnibox_query: Option<String>,
+) -> Result<(), String> {
+    let wid = resolve_window_id(&state, window_id)?;
+    if let Ok(mut wins) = state.windows.lock() {
+        if let Some(w) = wins.get_mut(&wid) {
+            w.overlay = overlay;
+            if let Some(q) = omnibox_query {
+                w.omnibox_query = q;
+            }
+        }
+    }
+    state.sync_window_layout(&app, &wid);
+    state.emit_window_state(&app, &wid);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn toggle_split_view(
+    app: AppHandle,
+    state: State<'_, Arc<BrowserState>>,
+    window_id: Option<String>,
+    secondary_tab_id: Option<String>,
+) -> Result<(), String> {
+    let wid = resolve_window_id(&state, window_id)?;
+    let need_new_tab = {
+        let mut wins = state.windows.lock().expect("wins");
+        let Some(w) = wins.get_mut(&wid) else {
+            return Err("Window not found".to_string());
+        };
+        if w.split_tab_id.is_some() && secondary_tab_id.is_none() {
+            w.split_tab_id = None;
+            false
+        } else if let Some(target) = secondary_tab_id {
+            w.split_tab_id = Some(target);
+            false
+        } else {
+            let other = w
+                .tab_order
+                .iter()
+                .find(|id| Some((*id).as_str()) != w.active_tab_id.as_deref())
+                .cloned();
+            if let Some(o) = other {
+                w.split_tab_id = Some(o);
+                false
+            } else {
+                true
+            }
+        }
+    };
+
+    if need_new_tab {
+        let new_tid = state.open_tab(&app, &wid, "beyondcraft://newtab", None, false)?;
+        if let Ok(mut wins) = state.windows.lock() {
+            if let Some(w) = wins.get_mut(&wid) {
+                w.split_tab_id = Some(new_tid);
+            }
+        }
+    }
+
+    state.sync_window_layout(&app, &wid);
+    state.emit_window_state(&app, &wid);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn switch_workspace(
+    app: AppHandle,
+    state: State<'_, Arc<BrowserState>>,
+    window_id: Option<String>,
+    workspace_id: String,
+) -> Result<(), String> {
+    let wid = resolve_window_id(&state, window_id)?;
+    let first_tab = {
+        let tabs = state.tabs.lock().expect("tabs");
+        let wins = state.windows.lock().expect("wins");
+        wins.get(&wid).and_then(|w| {
+            w.tab_order
+                .iter()
+                .find(|tid| {
+                    tabs.get(*tid)
+                        .map(|t| t.snapshot.workspace_id == workspace_id)
+                        .unwrap_or(false)
+                })
+                .cloned()
+        })
+    };
+
+    if let Ok(mut wins) = state.windows.lock() {
+        if let Some(w) = wins.get_mut(&wid) {
+            w.active_workspace_id = workspace_id.clone();
+            if let Some(tid) = first_tab {
+                w.active_tab_id = Some(tid);
+            }
+        }
+    }
+
+    let has_tab = state
+        .windows
+        .lock()
+        .expect("wins")
+        .get(&wid)
+        .map(|w| {
+            let tabs = state.tabs.lock().expect("tabs");
+            w.tab_order.iter().any(|tid| {
+                tabs.get(tid)
+                    .map(|t| t.snapshot.workspace_id == workspace_id)
+                    .unwrap_or(false)
+            })
+        })
+        .unwrap_or(false);
+
+    if !has_tab {
+        let _ = state.open_tab(&app, &wid, "beyondcraft://newtab", Some(workspace_id), true)?;
+    } else {
+        state.sync_window_layout(&app, &wid);
+        state.emit_window_state(&app, &wid);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn create_workspace(
+    app: AppHandle,
+    state: State<'_, Arc<BrowserState>>,
+    window_id: Option<String>,
+    name: String,
+    icon: Option<String>,
+) -> Result<WorkspaceRecord, String> {
+    let wid = resolve_window_id(&state, window_id)?;
+    let rec = state
+        .db
+        .create_workspace(&name, icon.as_deref().unwrap_or("layers"))
+        .map_err(|e| e.to_string())?;
+    state.emit_window_state(&app, &wid);
+    Ok(rec)
+}
+
+#[tauri::command]
+pub fn new_browser_window(
+    app: AppHandle,
+    state: State<'_, Arc<BrowserState>>,
+    url: Option<String>,
+) -> Result<String, String> {
+    let urls = url.map(|u| vec![u]).unwrap_or_default();
+    state.create_browser_window(&app, urls)
+}
+
+#[tauri::command]
+pub fn launch_profile_window(profile_slug: Option<String>, incognito: bool) -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let mut cmd = Command::new(exe);
+    if incognito {
+        cmd.arg("--incognito");
+    } else if let Some(slug) = profile_slug {
+        cmd.arg("--profile").arg(slug);
+    }
+    cmd.spawn().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn list_browser_profiles(state: State<'_, Arc<BrowserState>>) -> Vec<ProfileInfo> {
+    list_profiles(&state.paths.profiles_dir)
+}
+
+#[tauri::command]
+pub fn create_browser_profile(
+    state: State<'_, Arc<BrowserState>>,
+    slug: String,
+) -> Result<ProfileInfo, String> {
+    create_profile(&state.paths.profiles_dir, &slug).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn list_bookmarks(state: State<'_, Arc<BrowserState>>) -> Result<Vec<Bookmark>, String> {
+    state.db.list_bookmarks().map_err(|e| e.to_string())
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct AddBookmarkInput {
+    pub window_id: Option<String>,
+    pub parent_id: Option<String>,
+    pub title: String,
+    pub url: Option<String>,
+    pub is_folder: bool,
+    pub on_toolbar: bool,
+}
+
+#[tauri::command]
+pub fn add_bookmark(
+    app: AppHandle,
+    state: State<'_, Arc<BrowserState>>,
+    input: AddBookmarkInput,
+) -> Result<Bookmark, String> {
+    let bm = state
+        .db
+        .add_bookmark(
+            input.parent_id.as_deref(),
+            &input.title,
+            input.url.as_deref(),
+            input.is_folder,
+            input.on_toolbar,
+        )
+        .map_err(|e| e.to_string())?;
+    if let Ok(wid) = resolve_window_id(&state, input.window_id) {
+        state.emit_window_state(&app, &wid);
+    }
+    Ok(bm)
+}
+
+#[tauri::command]
+pub fn delete_bookmark(
+    app: AppHandle,
+    state: State<'_, Arc<BrowserState>>,
+    window_id: Option<String>,
+    id: String,
+) -> Result<(), String> {
+    state.db.delete_bookmark(&id).map_err(|e| e.to_string())?;
+    if let Ok(wid) = resolve_window_id(&state, window_id) {
+        state.emit_window_state(&app, &wid);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn list_history(
+    state: State<'_, Arc<BrowserState>>,
+    query: Option<String>,
+    limit: Option<usize>,
+) -> Result<Vec<HistoryEntry>, String> {
+    state
+        .db
+        .list_history(query.as_deref(), limit.unwrap_or(200))
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn clear_history(state: State<'_, Arc<BrowserState>>) -> Result<(), String> {
+    state.db.clear_history().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn list_downloads(state: State<'_, Arc<BrowserState>>) -> Result<Vec<DownloadRecord>, String> {
+    state.db.list_downloads().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn reveal_download_path(path: String) -> Result<(), String> {
+    Command::new("explorer.exe")
+        .arg(format!("/select,{path}"))
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn toggle_shield(
+    app: AppHandle,
+    state: State<'_, Arc<BrowserState>>,
+    window_id: Option<String>,
+    enabled: bool,
+) -> Result<ShieldStats, String> {
+    *state.shield_enabled.write().expect("shield enabled") = enabled;
+    let _ = state
+        .db
+        .set_setting("shield_enabled", if enabled { "true" } else { "false" });
+    if let Ok(wid) = resolve_window_id(&state, window_id) {
+        state.emit_window_state(&app, &wid);
+    }
+    let stats = state
+        .shield
+        .read()
+        .expect("shield")
+        .stats(enabled, state.total_blocked.load(Ordering::Relaxed));
+    Ok(stats)
+}
+
+#[tauri::command]
+pub fn toggle_shield_domain_allowlist(
+    app: AppHandle,
+    state: State<'_, Arc<BrowserState>>,
+    window_id: Option<String>,
+    domain: String,
+    allowed: bool,
+) -> Result<Vec<String>, String> {
+    state
+        .db
+        .set_shield_domain_allowed(&domain, allowed)
+        .map_err(|e| e.to_string())?;
+    let updated = state.db.list_shield_allowlist().map_err(|e| e.to_string())?;
+    *state.shield_allowlist.write().expect("allowlist") = updated.iter().cloned().collect();
+    if let Ok(wid) = resolve_window_id(&state, window_id) {
+        state.emit_window_state(&app, &wid);
+    }
+    Ok(updated)
+}
+
+#[tauri::command]
+pub fn get_shield_config(state: State<'_, Arc<BrowserState>>) -> Result<(Vec<String>, String), String> {
+    let allowlist = state.db.list_shield_allowlist().map_err(|e| e.to_string())?;
+    let custom_rules = state
+        .db
+        .get_setting("shield_custom_rules")
+        .map_err(|e| e.to_string())?
+        .unwrap_or_default();
+    Ok((allowlist, custom_rules))
+}
+
+#[tauri::command]
+pub fn save_shield_custom_rules(
+    state: State<'_, Arc<BrowserState>>,
+    rules_text: String,
+) -> Result<ShieldStats, String> {
+    state
+        .db
+        .set_setting("shield_custom_rules", &rules_text)
+        .map_err(|e| e.to_string())?;
+    let custom: Vec<String> = rules_text.lines().map(ToOwned::to_owned).collect();
+    let rebuilt = ShieldEngine::new_with_baseline(&state.paths.adblock_dir, &custom);
+    let enabled = *state.shield_enabled.read().expect("enabled");
+    let stats = rebuilt.stats(enabled, state.total_blocked.load(Ordering::Relaxed));
+    *state.shield.write().expect("shield write") = rebuilt;
+    Ok(stats)
+}
+
+#[tauri::command]
+pub async fn refresh_shield_filter_lists(
+    state: State<'_, Arc<BrowserState>>,
+) -> Result<ShieldStats, String> {
+    let _count = ShieldEngine::refresh_remote_lists(&state.paths.adblock_dir)
+        .await
+        .map_err(|e| e.to_string())?;
+    let custom: Vec<String> = state
+        .db
+        .get_setting("shield_custom_rules")
+        .ok()
+        .flatten()
+        .map(|raw| raw.lines().map(ToOwned::to_owned).collect())
+        .unwrap_or_default();
+    let rebuilt = ShieldEngine::new_with_baseline(&state.paths.adblock_dir, &custom);
+    let enabled = *state.shield_enabled.read().expect("enabled");
+    let stats = rebuilt.stats(enabled, state.total_blocked.load(Ordering::Relaxed));
+    *state.shield.write().expect("shield") = rebuilt;
+    Ok(stats)
+}
+
+#[tauri::command]
+pub fn list_extensions(state: State<'_, Arc<BrowserState>>) -> Vec<ExtensionManifestSummary> {
+    list_installed_extensions(&state.extensions_dir)
+}
+
+#[tauri::command]
+pub async fn install_extension_from_cws(
+    app: AppHandle,
+    state: State<'_, Arc<BrowserState>>,
+    input: String,
+) -> Result<ExtensionManifestSummary, String> {
+    let ext_id = extract_extension_id(&input).map_err(|e| e.to_string())?;
+    let bytes = download_crx3_from_cws(&ext_id, "134.0.0.0")
+        .await
+        .map_err(|e| e.to_string())?;
+    let summary = install_crx3_bytes(&ext_id, &bytes, &state.extensions_dir)
+        .map_err(|e| e.to_string())?;
+
+    if let Some(any_wv) = app.webviews().values().next() {
+        add_profile_extension_to_webview(any_wv, &summary.install_path);
+    }
+    Ok(summary)
+}
+
+#[tauri::command]
+pub fn install_extension_unpacked(
+    app: AppHandle,
+    state: State<'_, Arc<BrowserState>>,
+    folder_path: String,
+) -> Result<ExtensionManifestSummary, String> {
+    let summary = install_unpacked_folder(&PathBuf::from(folder_path), &state.extensions_dir)
+        .map_err(|e| e.to_string())?;
+    if let Some(any_wv) = app.webviews().values().next() {
+        add_profile_extension_to_webview(any_wv, &summary.install_path);
+    }
+    Ok(summary)
+}
+
+#[tauri::command]
+pub fn toggle_extension_enabled(
+    app: AppHandle,
+    name_or_id: String,
+    enabled: bool,
+) -> Result<(), String> {
+    if let Some(any_wv) = app.webviews().values().next() {
+        set_profile_extension_enabled_on_webview(any_wv, &name_or_id, enabled);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn remove_extension(
+    app: AppHandle,
+    state: State<'_, Arc<BrowserState>>,
+    ext_id: String,
+    name: String,
+) -> Result<(), String> {
+    if let Some(any_wv) = app.webviews().values().next() {
+        remove_profile_extension_from_webview(any_wv, &name);
+    }
+    let dir = state.extensions_dir.join(&ext_id);
+    if dir.exists() && dir.starts_with(&state.extensions_dir) {
+        std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn list_userscripts(state: State<'_, Arc<BrowserState>>) -> Result<Vec<UserscriptRecord>, String> {
+    state.db.list_userscripts().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn save_userscript(
+    state: State<'_, Arc<BrowserState>>,
+    id: Option<String>,
+    source_code: String,
+    enabled: bool,
+) -> Result<UserscriptRecord, String> {
+    let parsed = parse_userscript_header(&source_code);
+    let rec = UserscriptRecord {
+        id: id.filter(|s| !s.is_empty()).unwrap_or_else(|| Uuid::new_v4().to_string()),
+        name: parsed.name,
+        namespace: parsed.namespace,
+        version: parsed.version,
+        source_code,
+        enabled,
+        updated_at: Utc::now().to_rfc3339(),
+    };
+    state.db.upsert_userscript(&rec).map_err(|e| e.to_string())?;
+    Ok(rec)
+}
+
+#[tauri::command]
+pub fn delete_userscript(state: State<'_, Arc<BrowserState>>, id: String) -> Result<(), String> {
+    state.db.delete_userscript(&id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn detect_importable_browsers() -> Vec<DetectedBrowserProfile> {
+    detect_local_browsers()
+}
+
+#[tauri::command]
+pub fn import_bookmarks(
+    app: AppHandle,
+    state: State<'_, Arc<BrowserState>>,
+    window_id: Option<String>,
+    file_path: String,
+) -> Result<ImportSummary, String> {
+    let summary =
+        import_bookmarks_from_file(&state.db, &PathBuf::from(file_path)).map_err(|e| e.to_string())?;
+    if let Ok(wid) = resolve_window_id(&state, window_id) {
+        state.emit_window_state(&app, &wid);
+    }
+    Ok(summary)
+}
+
+#[tauri::command]
+pub fn update_browser_settings(
+    app: AppHandle,
+    state: State<'_, Arc<BrowserState>>,
+    window_id: Option<String>,
+    default_search_engine: Option<String>,
+    hibernation_timeout_secs: Option<u64>,
+    google_suggest_enabled: Option<bool>,
+    suite_config: Option<SuiteConfig>,
+) -> Result<(), String> {
+    if let Some(eng) = default_search_engine {
+        *state.default_search_engine.write().expect("engine") = eng.clone();
+        let _ = state.db.set_setting("default_search_engine", &eng);
+    }
+    if let Some(timeout) = hibernation_timeout_secs {
+        state.hibernation_timeout_secs.store(timeout, Ordering::Relaxed);
+        let _ = state
+            .db
+            .set_setting("hibernation_timeout_secs", &timeout.to_string());
+    }
+    if let Some(sug) = google_suggest_enabled {
+        *state.google_suggest_enabled.write().expect("suggest") = sug;
+        let _ = state
+            .db
+            .set_setting("google_suggest_enabled", if sug { "true" } else { "false" });
+    }
+    if let Some(cfg) = suite_config {
+        save_config(&state.paths.config_path, &cfg).map_err(|e| e.to_string())?;
+    }
+    if let Ok(wid) = resolve_window_id(&state, window_id) {
+        state.emit_window_state(&app, &wid);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn browser_window_minimize(app: AppHandle, window_id: String) -> Result<(), String> {
+    if let Some(w) = app.get_window(&window_id) {
+        w.minimize().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn browser_window_toggle_maximize(app: AppHandle, window_id: String) -> Result<(), String> {
+    if let Some(w) = app.get_window(&window_id) {
+        if w.is_maximized().unwrap_or(false) {
+            w.unmaximize().map_err(|e| e.to_string())?;
+        } else {
+            w.maximize().map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn browser_window_close(app: AppHandle, window_id: String) -> Result<(), String> {
+    if let Some(w) = app.get_window(&window_id) {
+        w.close().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn browser_window_start_dragging(app: AppHandle, window_id: String) -> Result<(), String> {
+    if let Some(w) = app.get_window(&window_id) {
+        w.start_dragging().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}

@@ -1,0 +1,28 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "BeyondCraft",
+  "version": "0.1.0",
+  "identifier": "com.craftbyalbert.beyondcraft",
+  "build": {
+    "beforeDevCommand": "npm run dev --workspace=@beyondcraft/browser-ui",
+    "devUrl": "http://localhost:1421",
+    "beforeBuildCommand": "npm run build --workspace=@beyondcraft/browser-ui",
+    "frontendDist": "../ui/dist"
+  },
+  "app": {
+    "windows": [],
+    "security": {
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: asset: https: http:; font-src 'self' data:"
+    }
+  },
+  "bundle": {
+    "active": false,
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico",
+      "icons/icon.png"
+    ]
+  }
+}

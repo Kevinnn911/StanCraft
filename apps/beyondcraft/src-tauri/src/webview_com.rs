@@ -1,0 +1,1140 @@
+// File: apps/beyondcraft/src-tauri/src/webview_com.rs
+
+use crate::extensions::{build_injected_userscript_js, parse_userscript_header, url_matches_userscript};
+use crate::state::{BrowserState, OverlayKind};
+use crate::storage::DownloadRecord;
+use chrono::Utc;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use tauri::{AppHandle, Manager, Runtime, Webview, WebviewBuilder};
+use uuid::Uuid;
+
+pub const CLEAN_CHROMIUM_USER_AGENT: &str =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36";
+
+pub const CANONICAL_ADDITIONAL_ARGS: &str =
+    "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,msEdgeSidebarV2 --enable-gpu-rasterization --enable-zero-copy";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WebViewEnvSpec {
+    pub data_directory: PathBuf,
+    pub browser_extensions_enabled: bool,
+    pub additional_browser_args: String,
+    pub user_agent: String,
+    pub incognito: bool,
+}
+
+pub fn build_canonical_env_spec(profile_dir: &Path, incognito: bool) -> WebViewEnvSpec {
+    WebViewEnvSpec {
+        data_directory: profile_dir.join("webview2"),
+        browser_extensions_enabled: true,
+        additional_browser_args: CANONICAL_ADDITIONAL_ARGS.to_string(),
+        user_agent: CLEAN_CHROMIUM_USER_AGENT.to_string(),
+        incognito,
+    }
+}
+
+/// Applies the canonical profile WebView2 environment options identically to every child webview
+/// so Windows WebView2 never hits ERROR_INVALID_STATE (0x8007139F).
+pub fn configure_webview_builder<R: Runtime>(
+    builder: WebviewBuilder<R>,
+    spec: &WebViewEnvSpec,
+) -> WebviewBuilder<R> {
+    let builder = builder
+        .data_directory(spec.data_directory.clone())
+        .user_agent(&spec.user_agent)
+        .incognito(spec.incognito);
+
+    #[cfg(windows)]
+    let builder = builder
+        .browser_extensions_enabled(spec.browser_extensions_enabled)
+        .additional_browser_args(&spec.additional_browser_args);
+
+    builder
+}
+
+const KEY_BRIDGE_INIT_SCRIPT: &str = r#"
+(function() {
+  if (window.__beyondcraftKeyBridgeInstalled) return;
+  window.__beyondcraftKeyBridgeInstalled = true;
+  window.addEventListener("keydown", function(e) {
+    const key = e.key;
+    const lower = (key || "").toLowerCase();
+    const ctrl = e.ctrlKey && !e.altKey;
+    let action = null;
+    if (ctrl && !e.shiftKey && lower === "t") action = "new_tab";
+    else if (ctrl && !e.shiftKey && lower === "w") action = "close_tab";
+    else if (ctrl && e.shiftKey && lower === "t") action = "reopen_tab";
+    else if (ctrl && !e.shiftKey && lower === "l") action = "focus_omnibox";
+    else if (ctrl && !e.shiftKey && lower === "k") action = "open_command_palette";
+    else if (ctrl && !e.shiftKey && lower === "n") action = "new_window";
+    else if (ctrl && e.shiftKey && lower === "n") action = "new_incognito";
+    else if (ctrl && !e.shiftKey && lower === "d") action = "bookmark_page";
+    else if (ctrl && !e.shiftKey && lower === "h") action = "open_history";
+    else if (ctrl && !e.shiftKey && lower === "j") action = "open_downloads";
+    else if (ctrl && !e.shiftKey && lower === "f") action = "open_find";
+    else if (ctrl && !e.shiftKey && lower === "r") action = "reload";
+    else if (ctrl && (key === "=" || key === "+")) action = "zoom_in";
+    else if (ctrl && key === "-") action = "zoom_out";
+    else if (ctrl && key === "0") action = "zoom_reset";
+    else if (ctrl && key === "Tab") action = e.shiftKey ? "prev_tab" : "next_tab";
+    else if (ctrl && !e.shiftKey && key >= "1" && key <= "9") action = "switch_tab_" + key;
+    else if (key === "F5") action = "reload";
+    else if (key === "F12" || (ctrl && e.shiftKey && lower === "i")) action = "devtools";
+    else if (e.altKey && key === "ArrowLeft") action = "go_back";
+    else if (e.altKey && key === "ArrowRight") action = "go_forward";
+
+    if (action) {
+      e.preventDefault();
+      try {
+        window.chrome?.webview?.postMessage(JSON.stringify({ type: "shortcut", action: action }));
+      } catch (_) {}
+    }
+  }, true);
+})();
+"#;
+
+#[cfg(windows)]
+fn resource_context_to_str(
+    ctx: webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_WEB_RESOURCE_CONTEXT,
+) -> &'static str {
+    use webview2_com::Microsoft::Web::WebView2::Win32::*;
+    match ctx {
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT => "document",
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_STYLESHEET => "stylesheet",
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE => "image",
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_MEDIA => "media",
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FONT => "font",
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT => "script",
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_XML_HTTP_REQUEST => "xhr",
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FETCH => "fetch",
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_PING => "ping",
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_WEBSOCKET => "websocket",
+        _ => "other",
+    }
+}
+
+#[cfg(windows)]
+pub fn set_webview_visible(webview: &Webview, visible: bool) {
+    let _ = webview.with_webview(move |platform_wv| unsafe {
+        let controller = platform_wv.controller();
+        let _ = controller.SetIsVisible(visible);
+    });
+}
+
+#[cfg(not(windows))]
+pub fn set_webview_visible(_webview: &Webview, _visible: bool) {}
+
+#[cfg(windows)]
+pub fn raise_overlay_webview(webview: &Webview) {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SetWindowPos, HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    };
+    let _ = webview.with_webview(|platform_wv| unsafe {
+        let controller = platform_wv.controller();
+        let mut parent_hwnd = windows::Win32::Foundation::HWND::default();
+        if controller.ParentWindow(&mut parent_hwnd).is_ok() {
+            let _ = SetWindowPos(
+                parent_hwnd,
+                Some(HWND_TOP),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+        }
+    });
+}
+
+#[cfg(not(windows))]
+pub fn raise_overlay_webview(_webview: &Webview) {}
+
+#[cfg(windows)]
+pub fn suspend_tab_webview(webview: &Webview) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_3;
+    use webview2_com::TrySuspendCompletedHandler;
+    use windows::core::Interface;
+
+    let _ = webview.with_webview(|platform_wv| unsafe {
+        let controller = platform_wv.controller();
+        let _ = controller.SetIsVisible(false);
+        if let Ok(core) = controller.CoreWebView2() {
+            if let Ok(core3) = core.cast::<ICoreWebView2_3>() {
+                let handler = TrySuspendCompletedHandler::create(Box::new(|_res, _ok| Ok(())));
+                let _ = core3.TrySuspend(&handler);
+            }
+        }
+    });
+}
+
+#[cfg(not(windows))]
+pub fn suspend_tab_webview(_webview: &Webview) {}
+
+#[cfg(windows)]
+pub fn resume_tab_webview(webview: &Webview) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_3;
+    use windows::core::Interface;
+
+    let _ = webview.with_webview(|platform_wv| unsafe {
+        let controller = platform_wv.controller();
+        if let Ok(core) = controller.CoreWebView2() {
+            if let Ok(core3) = core.cast::<ICoreWebView2_3>() {
+                let _ = core3.Resume();
+            }
+        }
+        let _ = controller.SetIsVisible(true);
+    });
+}
+
+#[cfg(not(windows))]
+pub fn resume_tab_webview(_webview: &Webview) {}
+
+#[cfg(windows)]
+pub fn open_devtools_for_webview(webview: &Webview) {
+    let _ = webview.with_webview(|platform_wv| unsafe {
+        if let Ok(core) = platform_wv.controller().CoreWebView2() {
+            let _ = core.OpenDevToolsWindow();
+        }
+    });
+}
+
+#[cfg(not(windows))]
+pub fn open_devtools_for_webview(_webview: &Webview) {}
+
+#[cfg(windows)]
+pub fn set_zoom_for_webview(webview: &Webview, zoom: f64) {
+    let clamped = zoom.clamp(0.25, 4.0);
+    let _ = webview.with_webview(move |platform_wv| unsafe {
+        let _ = platform_wv.controller().SetZoomFactor(clamped);
+    });
+}
+
+#[cfg(not(windows))]
+pub fn set_zoom_for_webview(_webview: &Webview, _zoom: f64) {}
+
+#[cfg(windows)]
+pub fn set_muted_for_webview(webview: &Webview, muted: bool) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_8;
+    use windows::core::Interface;
+    let _ = webview.with_webview(move |platform_wv| unsafe {
+        if let Ok(core) = platform_wv.controller().CoreWebView2() {
+            if let Ok(core8) = core.cast::<ICoreWebView2_8>() {
+                let _ = core8.SetIsMuted(muted);
+            }
+        }
+    });
+}
+
+#[cfg(not(windows))]
+pub fn set_muted_for_webview(_webview: &Webview, _muted: bool) {}
+
+#[cfg(windows)]
+pub fn navigate_back_webview(webview: &Webview) {
+    let _ = webview.with_webview(|platform_wv| unsafe {
+        if let Ok(core) = platform_wv.controller().CoreWebView2() {
+            let _ = core.GoBack();
+        }
+    });
+}
+
+#[cfg(not(windows))]
+pub fn navigate_back_webview(_webview: &Webview) {}
+
+#[cfg(windows)]
+pub fn navigate_forward_webview(webview: &Webview) {
+    let _ = webview.with_webview(|platform_wv| unsafe {
+        if let Ok(core) = platform_wv.controller().CoreWebView2() {
+            let _ = core.GoForward();
+        }
+    });
+}
+
+#[cfg(not(windows))]
+pub fn navigate_forward_webview(_webview: &Webview) {}
+
+#[cfg(windows)]
+pub fn reload_webview(webview: &Webview) {
+    let _ = webview.with_webview(|platform_wv| unsafe {
+        if let Ok(core) = platform_wv.controller().CoreWebView2() {
+            let _ = core.Reload();
+        }
+    });
+}
+
+#[cfg(not(windows))]
+pub fn reload_webview(_webview: &Webview) {}
+
+#[cfg(windows)]
+pub fn find_in_tab_webview(webview: &Webview, query: &str, backwards: bool) {
+    let q_json = serde_json::to_string(query).unwrap_or_else(|_| "\"\"".to_string());
+    let script = format!("window.find({q_json}, false, {backwards}, true, false, false, false);");
+    let _ = webview.eval(&script);
+}
+
+#[cfg(not(windows))]
+pub fn find_in_tab_webview(_webview: &Webview, _query: &str, _backwards: bool) {}
+
+#[cfg(windows)]
+pub fn add_profile_extension_to_webview(webview: &Webview, extension_folder: &Path) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2Profile7, ICoreWebView2_13};
+    use webview2_com::ProfileAddBrowserExtensionCompletedHandler;
+    use windows::core::{Interface, HSTRING};
+
+    let folder_str = extension_folder.to_string_lossy().to_string();
+    let _ = webview.with_webview(move |platform_wv| unsafe {
+        if let Ok(core) = platform_wv.controller().CoreWebView2() {
+            if let Ok(core13) = core.cast::<ICoreWebView2_13>() {
+                if let Ok(profile) = core13.Profile() {
+                    if let Ok(profile7) = profile.cast::<ICoreWebView2Profile7>() {
+                        let path_h = HSTRING::from(&folder_str);
+                        let handler =
+                            ProfileAddBrowserExtensionCompletedHandler::create(Box::new(|_, _| {
+                                Ok(())
+                            }));
+                        let _ = profile7.AddBrowserExtension(&path_h, &handler);
+                    }
+                }
+            }
+        }
+    });
+}
+
+#[cfg(not(windows))]
+pub fn add_profile_extension_to_webview(_webview: &Webview, _extension_folder: &Path) {}
+
+#[cfg(windows)]
+pub fn set_profile_extension_enabled_on_webview(webview: &Webview, ext_name: &str, enabled: bool) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2Profile7, ICoreWebView2_13};
+    use webview2_com::{
+        take_pwstr, BrowserExtensionEnableCompletedHandler,
+        ProfileGetBrowserExtensionsCompletedHandler,
+    };
+    use windows::core::{Interface, PWSTR};
+
+    let target = ext_name.to_string();
+    let _ = webview.with_webview(move |platform_wv| unsafe {
+        if let Ok(core) = platform_wv.controller().CoreWebView2() {
+            if let Ok(core13) = core.cast::<ICoreWebView2_13>() {
+                if let Ok(profile) = core13.Profile() {
+                    if let Ok(profile7) = profile.cast::<ICoreWebView2Profile7>() {
+                        let handler = ProfileGetBrowserExtensionsCompletedHandler::create(Box::new(
+                            move |_hr, list_opt| {
+                                if let Some(list) = list_opt {
+                                    let mut count = 0u32;
+                                    if list.Count(&mut count).is_ok() {
+                                        for i in 0..count {
+                                            if let Ok(ext) = list.GetValueAtIndex(i) {
+                                                let mut name_pw = PWSTR::null();
+                                                let mut id_pw = PWSTR::null();
+                                                let _ = ext.Name(&mut name_pw);
+                                                let _ = ext.Id(&mut id_pw);
+                                                let name = take_pwstr(name_pw);
+                                                let id = take_pwstr(id_pw);
+                                                if name == target || id == target {
+                                                    let eh = BrowserExtensionEnableCompletedHandler::create(
+                                                        Box::new(|_| Ok(())),
+                                                    );
+                                                    let _ = ext.Enable(enabled, &eh);
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                Ok(())
+                            },
+                        ));
+                        let _ = profile7.GetBrowserExtensions(&handler);
+                    }
+                }
+            }
+        }
+    });
+}
+
+#[cfg(not(windows))]
+pub fn set_profile_extension_enabled_on_webview(
+    _webview: &Webview,
+    _ext_name: &str,
+    _enabled: bool,
+) {
+}
+
+#[cfg(windows)]
+pub fn remove_profile_extension_from_webview(webview: &Webview, ext_name: &str) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2Profile7, ICoreWebView2_13};
+    use webview2_com::{
+        take_pwstr, BrowserExtensionRemoveCompletedHandler,
+        ProfileGetBrowserExtensionsCompletedHandler,
+    };
+    use windows::core::{Interface, PWSTR};
+
+    let target = ext_name.to_string();
+    let _ = webview.with_webview(move |platform_wv| unsafe {
+        if let Ok(core) = platform_wv.controller().CoreWebView2() {
+            if let Ok(core13) = core.cast::<ICoreWebView2_13>() {
+                if let Ok(profile) = core13.Profile() {
+                    if let Ok(profile7) = profile.cast::<ICoreWebView2Profile7>() {
+                        let handler = ProfileGetBrowserExtensionsCompletedHandler::create(Box::new(
+                            move |_hr, list_opt| {
+                                if let Some(list) = list_opt {
+                                    let mut count = 0u32;
+                                    if list.Count(&mut count).is_ok() {
+                                        for i in 0..count {
+                                            if let Ok(ext) = list.GetValueAtIndex(i) {
+                                                let mut name_pw = PWSTR::null();
+                                                let mut id_pw = PWSTR::null();
+                                                let _ = ext.Name(&mut name_pw);
+                                                let _ = ext.Id(&mut id_pw);
+                                                let name = take_pwstr(name_pw);
+                                                let id = take_pwstr(id_pw);
+                                                if name == target || id == target {
+                                                    let rh = BrowserExtensionRemoveCompletedHandler::create(
+                                                        Box::new(|_| Ok(())),
+                                                    );
+                                                    let _ = ext.Remove(&rh);
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                Ok(())
+                            },
+                        ));
+                        let _ = profile7.GetBrowserExtensions(&handler);
+                    }
+                }
+            }
+        }
+    });
+}
+
+#[cfg(not(windows))]
+pub fn remove_profile_extension_from_webview(_webview: &Webview, _ext_name: &str) {}
+
+fn handle_webview_shortcut(
+    state: &Arc<BrowserState>,
+    app: &AppHandle,
+    window_id: &str,
+    tab_id: &str,
+    action: &str,
+) {
+    match action {
+        "new_tab" => {
+            let _ = state.open_tab(app, window_id, "beyondcraft://newtab", None, true);
+        }
+        "close_tab" => {
+            state.close_tab(app, window_id, tab_id);
+        }
+        "reopen_tab" => {
+            let entry = state.closed_tabs.lock().expect("closed").pop();
+            if let Some(c) = entry {
+                let _ = state.open_tab(app, window_id, &c.url, Some(c.workspace_id), true);
+            }
+        }
+        "focus_omnibox" => {
+            if let Ok(mut wins) = state.windows.lock() {
+                if let Some(w) = wins.get_mut(window_id) {
+                    w.overlay = OverlayKind::Omnibox;
+                }
+            }
+            state.sync_window_layout(app, window_id);
+            state.emit_window_state(app, window_id);
+        }
+        "open_command_palette" => {
+            if let Ok(mut wins) = state.windows.lock() {
+                if let Some(w) = wins.get_mut(window_id) {
+                    w.overlay = if w.overlay == OverlayKind::CommandPalette {
+                        OverlayKind::None
+                    } else {
+                        OverlayKind::CommandPalette
+                    };
+                }
+            }
+            state.sync_window_layout(app, window_id);
+            state.emit_window_state(app, window_id);
+        }
+        "open_find" => {
+            if let Ok(mut wins) = state.windows.lock() {
+                if let Some(w) = wins.get_mut(window_id) {
+                    w.overlay = OverlayKind::Find;
+                }
+            }
+            state.sync_window_layout(app, window_id);
+            state.emit_window_state(app, window_id);
+        }
+        "open_history" => {
+            let _ = state.open_tab(app, window_id, "beyondcraft://history", None, true);
+        }
+        "open_downloads" => {
+            let _ = state.open_tab(app, window_id, "beyondcraft://downloads", None, true);
+        }
+        "new_window" => {
+            let _ = state.create_browser_window(app, vec!["beyondcraft://newtab".to_string()]);
+        }
+        "new_incognito" => {
+            if let Ok(exe) = std::env::current_exe() {
+                let _ = std::process::Command::new(exe).arg("--incognito").spawn();
+            }
+        }
+        "reload" => {
+            if let Some(wv) = app.get_webview(tab_id) {
+                reload_webview(&wv);
+            }
+        }
+        "devtools" => {
+            if let Some(wv) = app.get_webview(tab_id) {
+                open_devtools_for_webview(&wv);
+            }
+        }
+        "go_back" => {
+            if let Some(wv) = app.get_webview(tab_id) {
+                navigate_back_webview(&wv);
+            }
+        }
+        "go_forward" => {
+            if let Some(wv) = app.get_webview(tab_id) {
+                navigate_forward_webview(&wv);
+            }
+        }
+        "zoom_in" | "zoom_out" | "zoom_reset" => {
+            let next_zoom = {
+                let mut tabs = state.tabs.lock().expect("tabs");
+                if let Some(t) = tabs.get_mut(tab_id) {
+                    t.snapshot.zoom_factor = match action {
+                        "zoom_in" => (t.snapshot.zoom_factor + 0.1).min(3.0),
+                        "zoom_out" => (t.snapshot.zoom_factor - 0.1).max(0.5),
+                        _ => 1.0,
+                    };
+                    Some(t.snapshot.zoom_factor)
+                } else {
+                    None
+                }
+            };
+            if let (Some(z), Some(wv)) = (next_zoom, app.get_webview(tab_id)) {
+                set_zoom_for_webview(&wv, z);
+                state.emit_window_state(app, window_id);
+            }
+        }
+        "bookmark_page" => {
+            let info = state
+                .tabs
+                .lock()
+                .expect("tabs")
+                .get(tab_id)
+                .map(|t| (t.snapshot.title.clone(), t.snapshot.url.clone()));
+            if let Some((title, url)) = info {
+                if !BrowserState::is_internal_url(&url) {
+                    let _ = state.db.add_bookmark(None, &title, Some(&url), false, true);
+                    state.emit_window_state(app, window_id);
+                }
+            }
+        }
+        "next_tab" | "prev_tab" => {
+            let target = {
+                let wins = state.windows.lock().expect("wins");
+                wins.get(window_id).and_then(|w| {
+                    if w.tab_order.is_empty() {
+                        return None;
+                    }
+                    let cur = w
+                        .active_tab_id
+                        .as_ref()
+                        .and_then(|id| w.tab_order.iter().position(|x| x == id))
+                        .unwrap_or(0);
+                    let next = if action == "next_tab" {
+                        (cur + 1) % w.tab_order.len()
+                    } else {
+                        (cur + w.tab_order.len() - 1) % w.tab_order.len()
+                    };
+                    Some(w.tab_order[next].clone())
+                })
+            };
+            if let Some(tid) = target {
+                state.activate_tab(app, window_id, &tid);
+            }
+        }
+        other if other.starts_with("switch_tab_") => {
+            if let Ok(num) = other.trim_start_matches("switch_tab_").parse::<usize>() {
+                let target = {
+                    let wins = state.windows.lock().expect("wins");
+                    wins.get(window_id).and_then(|w| {
+                        if w.tab_order.is_empty() {
+                            return None;
+                        }
+                        let idx = if num == 9 {
+                            w.tab_order.len() - 1
+                        } else {
+                            (num - 1).min(w.tab_order.len() - 1)
+                        };
+                        Some(w.tab_order[idx].clone())
+                    })
+                };
+                if let Some(tid) = target {
+                    state.activate_tab(app, window_id, &tid);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+#[cfg(windows)]
+pub fn attach_tab_com_hooks(
+    webview: &Webview,
+    state: Arc<BrowserState>,
+    app: AppHandle,
+    window_id: String,
+    tab_id: String,
+) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2_15, ICoreWebView2_2, ICoreWebView2_4, ICoreWebView2_8,
+        COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED, COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
+    };
+    use webview2_com::{
+        take_pwstr, AddScriptToExecuteOnDocumentCreatedCompletedHandler,
+        BytesReceivedChangedEventHandler, DocumentTitleChangedEventHandler,
+        DownloadStartingEventHandler, ExecuteScriptCompletedHandler, FaviconChangedEventHandler,
+        HistoryChangedEventHandler, IsDocumentPlayingAudioChangedEventHandler,
+        IsMutedChangedEventHandler, NavigationCompletedEventHandler,
+        NavigationStartingEventHandler, NewWindowRequestedEventHandler, SourceChangedEventHandler,
+        StateChangedEventHandler, WebMessageReceivedEventHandler,
+        WebResourceRequestedEventHandler,
+    };
+    use windows::core::{Interface, BOOL, HSTRING, PCWSTR, PWSTR};
+
+    let _ = webview.with_webview(move |platform_wv| unsafe {
+        let controller = platform_wv.controller();
+        let Ok(core) = controller.CoreWebView2() else {
+            return;
+        };
+
+        // 1. Key-bridge init script on every document created
+        let script_h = HSTRING::from(KEY_BRIDGE_INIT_SCRIPT);
+        let init_handler =
+            AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(|_, _| Ok(())));
+        let _ = core.AddScriptToExecuteOnDocumentCreated(&script_h, &init_handler);
+
+        // 2. WebResourceRequested -> Beyonder Shield Network Blocker
+        let star_h = HSTRING::from("*");
+        let _ = core.AddWebResourceRequestedFilter(&star_h, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
+        let env_opt = core
+            .cast::<ICoreWebView2_2>()
+            .ok()
+            .and_then(|c2| c2.Environment().ok());
+        {
+            let st = Arc::clone(&state);
+            let tid = tab_id.clone();
+            let env_clone = env_opt.clone();
+            let mut token = 0i64;
+            let handler = WebResourceRequestedEventHandler::create(Box::new(move |_wv, args_opt| {
+                let Some(args) = args_opt else {
+                    return Ok(());
+                };
+                if !*st.shield_enabled.read().expect("shield enabled") {
+                    return Ok(());
+                }
+                let Ok(req) = args.Request() else {
+                    return Ok(());
+                };
+                let mut uri_pw = PWSTR::null();
+                if req.Uri(&mut uri_pw).is_err() {
+                    return Ok(());
+                }
+                let req_url = take_pwstr(uri_pw);
+                let mut ctx = COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL;
+                let _ = args.ResourceContext(&mut ctx);
+                let res_type = resource_context_to_str(ctx);
+
+                let source_url = st
+                    .tabs
+                    .lock()
+                    .ok()
+                    .and_then(|m| m.get(&tid).map(|t| t.snapshot.url.clone()))
+                    .unwrap_or_default();
+
+                let blocked = {
+                    let allowlist = st.shield_allowlist.read().expect("allowlist");
+                    let shield = st.shield.read().expect("shield");
+                    shield.should_block(&req_url, &source_url, res_type, &allowlist)
+                };
+
+                if blocked {
+                    if let Some(env) = &env_clone {
+                        let reason = HSTRING::from("Blocked by Beyonder Shield");
+                        let headers = HSTRING::from("Content-Type: text/plain");
+                        if let Ok(resp) = env.CreateWebResourceResponse(None, 403, &reason, &headers)
+                        {
+                            let _ = args.SetResponse(&resp);
+                        }
+                    }
+                    st.total_blocked.fetch_add(1, Ordering::Relaxed);
+                    if let Ok(mut tabs) = st.tabs.lock() {
+                        if let Some(t) = tabs.get_mut(&tid) {
+                            t.snapshot.blocked_count += 1;
+                        }
+                    }
+                }
+                Ok(())
+            }));
+            let _ = core.add_WebResourceRequested(&handler, &mut token);
+        }
+
+        // 3. NavigationStarting -> loading indicator
+        {
+            let st = Arc::clone(&state);
+            let app_c = app.clone();
+            let wid = window_id.clone();
+            let tid = tab_id.clone();
+            let mut token = 0i64;
+            let handler = NavigationStartingEventHandler::create(Box::new(move |_wv, args_opt| {
+                if let Some(args) = args_opt {
+                    let mut uri_pw = PWSTR::null();
+                    if args.Uri(&mut uri_pw).is_ok() {
+                        let uri = take_pwstr(uri_pw);
+                        if !uri.contains("tauri.localhost") && !uri.starts_with("http://localhost:1421") {
+                            if let Ok(mut tabs) = st.tabs.lock() {
+                                if let Some(t) = tabs.get_mut(&tid) {
+                                    t.snapshot.url = uri;
+                                    t.snapshot.is_loading = true;
+                                }
+                            }
+                            st.emit_window_state(&app_c, &wid);
+                        }
+                    }
+                }
+                Ok(())
+            }));
+            let _ = core.add_NavigationStarting(&handler, &mut token);
+        }
+
+        // 4. NavigationCompleted -> history + Cosmetic CSS hiding + safe Userscripts
+        {
+            let st = Arc::clone(&state);
+            let app_c = app.clone();
+            let wid = window_id.clone();
+            let tid = tab_id.clone();
+            let mut token = 0i64;
+            let handler = NavigationCompletedEventHandler::create(Box::new(move |wv_opt, _args| {
+                let mut current_url = String::new();
+                let mut current_title = String::new();
+                if let Some(wv) = &wv_opt {
+                    let mut uri_pw = PWSTR::null();
+                    if wv.Source(&mut uri_pw).is_ok() {
+                        current_url = take_pwstr(uri_pw);
+                    }
+                    let mut title_pw = PWSTR::null();
+                    if wv.DocumentTitle(&mut title_pw).is_ok() {
+                        current_title = take_pwstr(title_pw);
+                    }
+                }
+
+                let is_app_shell = current_url.contains("tauri.localhost")
+                    || current_url.starts_with("http://localhost:1421");
+
+                if !is_app_shell && !current_url.is_empty() {
+                    if !st.is_incognito && (current_url.starts_with("http://") || current_url.starts_with("https://")) {
+                        let _ = st.db.record_visit(&current_url, &current_title);
+                    }
+
+                    // Inject Beyonder Shield Cosmetic CSS
+                    if *st.shield_enabled.read().expect("shield") {
+                        let css_opt = {
+                            let allowlist = st.shield_allowlist.read().expect("allowlist");
+                            let shield = st.shield.read().expect("shield");
+                            shield.cosmetic_css_for_url(&current_url, &allowlist)
+                        };
+                        if let (Some(css), Some(wv)) = (css_opt, &wv_opt) {
+                            let css_json = serde_json::to_string(&css).unwrap_or_else(|_| "\"\"".to_string());
+                            let inject_js = format!(
+                                "(function(){{let s=document.getElementById('__beyondcraft_shield_css');if(!s){{s=document.createElement('style');s.id='__beyondcraft_shield_css';(document.head||document.documentElement).appendChild(s);}}s.textContent={css_json};}})();"
+                            );
+                            let h = HSTRING::from(&inject_js);
+                            let cb = ExecuteScriptCompletedHandler::create(Box::new(|_, _| Ok(())));
+                            let _ = wv.ExecuteScript(&h, &cb);
+                        }
+                    }
+
+                    // Inject matching enabled Userscripts (safe GM_* APIs)
+                    if let (Ok(scripts), Some(wv)) = (st.db.list_userscripts(), &wv_opt) {
+                        for script in scripts.into_iter().filter(|s| s.enabled) {
+                            let parsed = parse_userscript_header(&script.source_code);
+                            if url_matches_userscript(&parsed, &current_url) {
+                                let kv = st.db.get_userscript_kv(&script.id).unwrap_or_default();
+                                let wrapped = build_injected_userscript_js(&script.id, &parsed, &kv);
+                                let h = HSTRING::from(&wrapped);
+                                let cb = ExecuteScriptCompletedHandler::create(Box::new(|_, _| Ok(())));
+                                let _ = wv.ExecuteScript(&h, &cb);
+                            }
+                        }
+                    }
+                }
+
+                if let Ok(mut tabs) = st.tabs.lock() {
+                    if let Some(t) = tabs.get_mut(&tid) {
+                        t.snapshot.is_loading = false;
+                        if !is_app_shell && !current_url.is_empty() {
+                            t.snapshot.url = current_url;
+                            if !current_title.is_empty() {
+                                t.snapshot.title = current_title;
+                            }
+                        }
+                    }
+                }
+                st.emit_window_state(&app_c, &wid);
+                st.persist_session();
+                Ok(())
+            }));
+            let _ = core.add_NavigationCompleted(&handler, &mut token);
+        }
+
+        // 5. SourceChanged & HistoryChanged -> back/forward state
+        {
+            let st = Arc::clone(&state);
+            let app_c = app.clone();
+            let wid = window_id.clone();
+            let tid = tab_id.clone();
+            let mut token = 0i64;
+            let handler = HistoryChangedEventHandler::create(Box::new(move |wv_opt, _| {
+                if let Some(wv) = wv_opt {
+                    let mut back = BOOL(0);
+                    let mut fwd = BOOL(0);
+                    let _ = wv.CanGoBack(&mut back);
+                    let _ = wv.CanGoForward(&mut fwd);
+                    if let Ok(mut tabs) = st.tabs.lock() {
+                        if let Some(t) = tabs.get_mut(&tid) {
+                            t.snapshot.can_go_back = back.as_bool();
+                            t.snapshot.can_go_forward = fwd.as_bool();
+                        }
+                    }
+                    st.emit_window_state(&app_c, &wid);
+                }
+                Ok(())
+            }));
+            let _ = core.add_HistoryChanged(&handler, &mut token);
+        }
+
+        {
+            let st = Arc::clone(&state);
+            let app_c = app.clone();
+            let wid = window_id.clone();
+            let tid = tab_id.clone();
+            let mut token = 0i64;
+            let handler = SourceChangedEventHandler::create(Box::new(move |wv_opt, _| {
+                if let Some(wv) = wv_opt {
+                    let mut uri_pw = PWSTR::null();
+                    if wv.Source(&mut uri_pw).is_ok() {
+                        let uri = take_pwstr(uri_pw);
+                        if !uri.contains("tauri.localhost") && !uri.starts_with("http://localhost:1421") {
+                            if let Ok(mut tabs) = st.tabs.lock() {
+                                if let Some(t) = tabs.get_mut(&tid) {
+                                    t.snapshot.url = uri;
+                                }
+                            }
+                            st.emit_window_state(&app_c, &wid);
+                        }
+                    }
+                }
+                Ok(())
+            }));
+            let _ = core.add_SourceChanged(&handler, &mut token);
+        }
+
+        // 6. DocumentTitleChanged
+        {
+            let st = Arc::clone(&state);
+            let app_c = app.clone();
+            let wid = window_id.clone();
+            let tid = tab_id.clone();
+            let mut token = 0i64;
+            let handler = DocumentTitleChangedEventHandler::create(Box::new(move |wv_opt, _| {
+                if let Some(wv) = wv_opt {
+                    let mut title_pw = PWSTR::null();
+                    if wv.DocumentTitle(&mut title_pw).is_ok() {
+                        let title = take_pwstr(title_pw);
+                        if !title.is_empty() && title != "BeyondCraft" {
+                            if let Ok(mut tabs) = st.tabs.lock() {
+                                if let Some(t) = tabs.get_mut(&tid) {
+                                    t.snapshot.title = title;
+                                }
+                            }
+                            st.emit_window_state(&app_c, &wid);
+                        }
+                    }
+                }
+                Ok(())
+            }));
+            let _ = core.add_DocumentTitleChanged(&handler, &mut token);
+        }
+
+        // 7. NewWindowRequested -> open cleanly inside BeyondCraft tab
+        {
+            let st = Arc::clone(&state);
+            let app_c = app.clone();
+            let wid = window_id.clone();
+            let mut token = 0i64;
+            let handler = NewWindowRequestedEventHandler::create(Box::new(move |_, args_opt| {
+                if let Some(args) = args_opt {
+                    let mut uri_pw = PWSTR::null();
+                    if args.Uri(&mut uri_pw).is_ok() {
+                        let uri = take_pwstr(uri_pw);
+                        let _ = args.SetHandled(true);
+                        if uri.starts_with("http://") || uri.starts_with("https://") {
+                            let _ = st.open_tab(&app_c, &wid, &uri, None, true);
+                        }
+                    }
+                }
+                Ok(())
+            }));
+            let _ = core.add_NewWindowRequested(&handler, &mut token);
+        }
+
+        // 8. FaviconChanged (ICoreWebView2_15)
+        if let Ok(core15) = core.cast::<ICoreWebView2_15>() {
+            let st = Arc::clone(&state);
+            let app_c = app.clone();
+            let wid = window_id.clone();
+            let tid = tab_id.clone();
+            let mut token = 0i64;
+            let handler = FaviconChangedEventHandler::create(Box::new(move |wv_opt, _| {
+                if let Some(wv) = wv_opt {
+                    if let Ok(w15) = wv.cast::<ICoreWebView2_15>() {
+                        let mut fav_pw = PWSTR::null();
+                        if w15.FaviconUri(&mut fav_pw).is_ok() {
+                            let fav = take_pwstr(fav_pw);
+                            if let Ok(mut tabs) = st.tabs.lock() {
+                                if let Some(t) = tabs.get_mut(&tid) {
+                                    t.snapshot.favicon_url = (!fav.is_empty()).then_some(fav);
+                                }
+                            }
+                            st.emit_window_state(&app_c, &wid);
+                        }
+                    }
+                }
+                Ok(())
+            }));
+            let _ = core15.add_FaviconChanged(&handler, &mut token);
+        }
+
+        // 9. Audio & Muted state (ICoreWebView2_8)
+        if let Ok(core8) = core.cast::<ICoreWebView2_8>() {
+            {
+                let st = Arc::clone(&state);
+                let app_c = app.clone();
+                let wid = window_id.clone();
+                let tid = tab_id.clone();
+                let mut token = 0i64;
+                let handler =
+                    IsDocumentPlayingAudioChangedEventHandler::create(Box::new(move |wv_opt, _| {
+                        if let Some(wv) = wv_opt {
+                            if let Ok(w8) = wv.cast::<ICoreWebView2_8>() {
+                                let mut playing = BOOL(0);
+                                if w8.IsDocumentPlayingAudio(&mut playing).is_ok() {
+                                    if let Ok(mut tabs) = st.tabs.lock() {
+                                        if let Some(t) = tabs.get_mut(&tid) {
+                                            t.snapshot.is_audible = playing.as_bool();
+                                        }
+                                    }
+                                    st.emit_window_state(&app_c, &wid);
+                                }
+                            }
+                        }
+                        Ok(())
+                    }));
+                let _ = core8.add_IsDocumentPlayingAudioChanged(&handler, &mut token);
+            }
+            {
+                let st = Arc::clone(&state);
+                let app_c = app.clone();
+                let wid = window_id.clone();
+                let tid = tab_id.clone();
+                let mut token = 0i64;
+                let handler = IsMutedChangedEventHandler::create(Box::new(move |wv_opt, _| {
+                    if let Some(wv) = wv_opt {
+                        if let Ok(w8) = wv.cast::<ICoreWebView2_8>() {
+                            let mut muted = BOOL(0);
+                            if w8.IsMuted(&mut muted).is_ok() {
+                                if let Ok(mut tabs) = st.tabs.lock() {
+                                    if let Some(t) = tabs.get_mut(&tid) {
+                                        t.snapshot.is_muted = muted.as_bool();
+                                    }
+                                }
+                                st.emit_window_state(&app_c, &wid);
+                            }
+                        }
+                    }
+                    Ok(())
+                }));
+                let _ = core8.add_IsMutedChanged(&handler, &mut token);
+            }
+        }
+
+        // 10. DownloadStarting (ICoreWebView2_4)
+        if let Ok(core4) = core.cast::<ICoreWebView2_4>() {
+            let st = Arc::clone(&state);
+            let app_c = app.clone();
+            let wid = window_id.clone();
+            let mut token = 0i64;
+            let handler = DownloadStartingEventHandler::create(Box::new(move |_, args_opt| {
+                if let Some(args) = args_opt {
+                    let _ = args.SetHandled(true);
+                    if let Ok(op) = args.DownloadOperation() {
+                        let mut uri_pw = PWSTR::null();
+                        let _ = op.Uri(&mut uri_pw);
+                        let url = take_pwstr(uri_pw);
+
+                        let mut path_pw = PWSTR::null();
+                        let _ = args.ResultFilePath(&mut path_pw);
+                        let save_path = take_pwstr(path_pw);
+                        let filename = Path::new(&save_path)
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or("download")
+                            .to_string();
+
+                        let mut total = 0i64;
+                        let _ = op.TotalBytesToReceive(&mut total);
+
+                        let dl_id = Uuid::new_v4().to_string();
+                        let created = Utc::now().to_rfc3339();
+                        let record = DownloadRecord {
+                            id: dl_id.clone(),
+                            filename: filename.clone(),
+                            url: url.clone(),
+                            save_path: save_path.clone(),
+                            total_bytes: total,
+                            received_bytes: 0,
+                            state: "in_progress".to_string(),
+                            created_at: created.clone(),
+                        };
+                        let _ = st.db.upsert_download(&record);
+                        st.emit_window_state(&app_c, &wid);
+
+                        let st_b = Arc::clone(&st);
+                        let rec_b = record.clone();
+                        let mut b_tok = 0i64;
+                        let b_handler =
+                            BytesReceivedChangedEventHandler::create(Box::new(move |op_opt, _| {
+                                if let Some(d_op) = op_opt {
+                                    let mut rec = rec_b.clone();
+                                    let mut got = 0i64;
+                                    let _ = d_op.BytesReceived(&mut got);
+                                    rec.received_bytes = got;
+                                    let _ = st_b.db.upsert_download(&rec);
+                                }
+                                Ok(())
+                            }));
+                        let _ = op.add_BytesReceivedChanged(&b_handler, &mut b_tok);
+
+                        let st_s = Arc::clone(&st);
+                        let app_s = app_c.clone();
+                        let wid_s = wid.clone();
+                        let mut s_tok = 0i64;
+                        let s_handler = StateChangedEventHandler::create(Box::new(move |op_opt, _| {
+                            if let Some(d_op) = op_opt {
+                                let mut state_val = COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED;
+                                if d_op.State(&mut state_val).is_ok() {
+                                    let mut rec = record.clone();
+                                    let mut got = 0i64;
+                                    let _ = d_op.BytesReceived(&mut got);
+                                    rec.received_bytes = got;
+                                    rec.state = if state_val == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED {
+                                        "completed".to_string()
+                                    } else if state_val == COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED {
+                                        "interrupted".to_string()
+                                    } else {
+                                        "in_progress".to_string()
+                                    };
+                                    let _ = st_s.db.upsert_download(&rec);
+                                    st_s.emit_window_state(&app_s, &wid_s);
+                                }
+                            }
+                            Ok(())
+                        }));
+                        let _ = op.add_StateChanged(&s_handler, &mut s_tok);
+                    }
+                }
+                Ok(())
+            }));
+            let _ = core4.add_DownloadStarting(&handler, &mut token);
+        }
+
+        // 11. WebMessageReceived -> Keyboard shortcut bridge + Scoped Userscript KV persistence
+        {
+            let st = Arc::clone(&state);
+            let app_c = app.clone();
+            let wid = window_id.clone();
+            let tid = tab_id.clone();
+            let mut token = 0i64;
+            let handler = WebMessageReceivedEventHandler::create(Box::new(move |_, args_opt| {
+                if let Some(args) = args_opt {
+                    let mut raw_pw = PWSTR::null();
+                    if args.TryGetWebMessageAsString(&mut raw_pw).is_ok() {
+                        let raw = take_pwstr(raw_pw);
+                        if let Ok(msg) = serde_json::from_str::<serde_json::Value>(&raw) {
+                            let kind = msg.get("type").and_then(|v| v.as_str()).unwrap_or("");
+                            if kind == "shortcut" {
+                                if let Some(act) = msg.get("action").and_then(|v| v.as_str()) {
+                                    handle_webview_shortcut(&st, &app_c, &wid, &tid, act);
+                                }
+                            } else if kind == "userscript_kv_set" {
+                                if let (Some(sid), Some(k), Some(v)) = (
+                                    msg.get("script_id").and_then(|x| x.as_str()),
+                                    msg.get("key").and_then(|x| x.as_str()),
+                                    msg.get("value").and_then(|x| x.as_str()),
+                                ) {
+                                    let _ = st.db.set_userscript_kv(sid, k, v);
+                                }
+                            } else if kind == "userscript_kv_delete" {
+                                if let (Some(sid), Some(k)) = (
+                                    msg.get("script_id").and_then(|x| x.as_str()),
+                                    msg.get("key").and_then(|x| x.as_str()),
+                                ) {
+                                    let _ = st.db.delete_userscript_kv(sid, k);
+                                }
+                            }
+                        }
+                    }
+                }
+                Ok(())
+            }));
+            let _ = core.add_WebMessageReceived(&handler, &mut token);
+        }
+
+        let _ = PCWSTR::null();
+    });
+}
+
+#[cfg(not(windows))]
+pub fn attach_tab_com_hooks(
+    _webview: &Webview,
+    _state: Arc<BrowserState>,
+    _app: AppHandle,
+    _window_id: String,
+    _tab_id: String,
+) {
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    #[test]
+    fn env_spec_produces_identical_args_and_data_dir_across_all_window_webviews() {
+        let profile_dir = PathBuf::from("C:\\CraftbyAlbert\\.stancraft\\profiles\\default");
+        let top_spec = build_canonical_env_spec(&profile_dir, false);
+        let tab_spec = build_canonical_env_spec(&profile_dir, false);
+        let win2_spec = build_canonical_env_spec(&profile_dir, false);
+
+        assert_eq!(top_spec, tab_spec);
+        assert_eq!(tab_spec, win2_spec);
+        assert!(top_spec.browser_extensions_enabled);
+        assert_eq!(top_spec.data_directory, profile_dir.join("webview2"));
+        assert!(top_spec.user_agent.contains("Chrome/"));
+        assert!(!top_spec.user_agent.contains("Edg/"));
+    }
+}

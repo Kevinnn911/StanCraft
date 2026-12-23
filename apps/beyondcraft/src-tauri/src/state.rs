@@ -1,0 +1,784 @@
+// File: apps/beyondcraft/src-tauri/src/state.rs
+
+use crate::adblock::{ShieldEngine, ShieldStats};
+use crate::hibernation::{
+    collect_browser_memory_snapshot, select_hibernation_candidates, BrowserMemorySnapshot,
+    HibernationCandidateInput,
+};
+use crate::layout::{compute_window_layout, LayoutMode, SidebarDrawer, WindowLayoutConfig};
+use crate::storage::{BrowserDb, SavedTabRecord, WorkspaceRecord};
+use crate::webview_com::{
+    attach_tab_com_hooks, build_canonical_env_spec, configure_webview_builder,
+    raise_overlay_webview, resume_tab_webview, set_webview_visible, suspend_tab_webview,
+    WebViewEnvSpec,
+};
+use serde::{Deserialize, Serialize};
+use stancraft_core::config::{load_config, SuiteConfig};
+use stancraft_core::paths::SuitePaths;
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::Instant;
+use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewUrl, WindowEvent};
+use uuid::Uuid;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum OverlayKind {
+    #[default]
+    None,
+    Omnibox,
+    CommandPalette,
+    Shield,
+    Performance,
+    Profiles,
+    Find,
+    Extensions,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TabSnapshot {
+    pub id: String,
+    pub window_id: String,
+    pub workspace_id: String,
+    pub title: String,
+    pub url: String,
+    pub favicon_url: Option<String>,
+    pub is_loading: bool,
+    pub can_go_back: bool,
+    pub can_go_forward: bool,
+    pub is_pinned: bool,
+    pub is_muted: bool,
+    pub is_audible: bool,
+    pub is_hibernated: bool,
+    pub zoom_factor: f64,
+    pub blocked_count: u64,
+}
+
+pub struct TabRuntime {
+    pub snapshot: TabSnapshot,
+    pub last_active_at: Instant,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ClosedTabEntry {
+    pub workspace_id: String,
+    pub url: String,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BrowserWindowSnapshot {
+    pub window_id: String,
+    pub active_tab_id: Option<String>,
+    pub split_tab_id: Option<String>,
+    pub active_workspace_id: String,
+    pub layout_mode: LayoutMode,
+    pub show_bookmarks_bar: bool,
+    pub drawer: SidebarDrawer,
+    pub overlay: OverlayKind,
+    pub omnibox_query: String,
+    pub tabs: Vec<TabSnapshot>,
+    pub workspaces: Vec<WorkspaceRecord>,
+    pub suite_config: SuiteConfig,
+    pub profile_slug: String,
+    pub is_incognito: bool,
+    pub shield: ShieldStats,
+    pub memory: BrowserMemorySnapshot,
+    pub default_search_engine: String,
+    pub hibernation_timeout_secs: u64,
+    pub google_suggest_enabled: bool,
+}
+
+pub struct WindowRuntime {
+    pub window_id: String,
+    pub active_tab_id: Option<String>,
+    pub split_tab_id: Option<String>,
+    pub active_workspace_id: String,
+    pub layout_mode: LayoutMode,
+    pub show_bookmarks_bar: bool,
+    pub drawer: SidebarDrawer,
+    pub overlay: OverlayKind,
+    pub omnibox_query: String,
+    pub width: f64,
+    pub height: f64,
+    pub split_ratio: f64,
+    pub tab_order: Vec<String>,
+}
+
+pub struct BrowserState {
+    pub paths: SuitePaths,
+    pub profile_slug: String,
+    pub profile_dir: PathBuf,
+    pub extensions_dir: PathBuf,
+    pub is_incognito: bool,
+    pub env_spec: WebViewEnvSpec,
+    pub db: Arc<BrowserDb>,
+    pub shield: RwLock<ShieldEngine>,
+    pub shield_enabled: RwLock<bool>,
+    pub shield_allowlist: RwLock<HashSet<String>>,
+    pub total_blocked: AtomicU64,
+    pub default_search_engine: RwLock<String>,
+    pub hibernation_timeout_secs: AtomicU64,
+    pub google_suggest_enabled: RwLock<bool>,
+    pub windows: Mutex<HashMap<String, WindowRuntime>>,
+    pub tabs: Mutex<HashMap<String, TabRuntime>>,
+    pub closed_tabs: Mutex<Vec<ClosedTabEntry>>,
+}
+
+impl BrowserState {
+    pub fn new(
+        paths: SuitePaths,
+        profile_slug: String,
+        is_incognito: bool,
+    ) -> stancraft_core::error::CoreResult<Arc<Self>> {
+        let profile_dir = paths.profiles_dir.join(&profile_slug);
+        let extensions_dir = profile_dir.join("extensions");
+        if !is_incognito {
+            std::fs::create_dir_all(&profile_dir)?;
+            std::fs::create_dir_all(&extensions_dir)?;
+        }
+
+        let db = if is_incognito {
+            Arc::new(BrowserDb::open_in_memory()?)
+        } else {
+            Arc::new(BrowserDb::open(&profile_dir.join("beyondcraft.db"))?)
+        };
+
+        let allowlist: HashSet<String> = db
+            .list_shield_allowlist()
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
+
+        let custom_rules: Vec<String> = db
+            .get_setting("shield_custom_rules")
+            .ok()
+            .flatten()
+            .map(|raw| raw.lines().map(ToOwned::to_owned).collect())
+            .unwrap_or_default();
+
+        let shield_enabled = db
+            .get_setting("shield_enabled")
+            .ok()
+            .flatten()
+            .map(|v| v != "false")
+            .unwrap_or(true);
+
+        let default_search_engine = db
+            .get_setting("default_search_engine")
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| "google".to_string());
+
+        let hibernation_timeout_secs = db
+            .get_setting("hibernation_timeout_secs")
+            .ok()
+            .flatten()
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(600);
+
+        let google_suggest_enabled = db
+            .get_setting("google_suggest_enabled")
+            .ok()
+            .flatten()
+            .map(|v| v != "false")
+            .unwrap_or(true);
+
+        let shield = ShieldEngine::new_with_baseline(&paths.adblock_dir, &custom_rules);
+        let env_spec = build_canonical_env_spec(&profile_dir, is_incognito);
+
+        Ok(Arc::new(Self {
+            paths,
+            profile_slug,
+            profile_dir,
+            extensions_dir,
+            is_incognito,
+            env_spec,
+            db,
+            shield: RwLock::new(shield),
+            shield_enabled: RwLock::new(shield_enabled),
+            shield_allowlist: RwLock::new(allowlist),
+            total_blocked: AtomicU64::new(0),
+            default_search_engine: RwLock::new(default_search_engine),
+            hibernation_timeout_secs: AtomicU64::new(hibernation_timeout_secs),
+            google_suggest_enabled: RwLock::new(google_suggest_enabled),
+            windows: Mutex::new(HashMap::new()),
+            tabs: Mutex::new(HashMap::new()),
+            closed_tabs: Mutex::new(Vec::new()),
+        }))
+    }
+
+    pub fn webview_url_for_tab(url: &str) -> WebviewUrl {
+        if let Some(page) = url.strip_prefix("beyondcraft://") {
+            let clean = page.trim_matches('/');
+            let route = if clean.is_empty() { "newtab" } else { clean };
+            return WebviewUrl::App(PathBuf::from(format!("index.html#/{route}")));
+        }
+        if let Ok(parsed) = url::Url::parse(url) {
+            return WebviewUrl::External(parsed);
+        }
+        WebviewUrl::App(PathBuf::from("index.html#/newtab"))
+    }
+
+    pub fn is_internal_url(url: &str) -> bool {
+        url.starts_with("beyondcraft://")
+    }
+
+    pub fn build_window_snapshot(&self, window_id: &str) -> Option<BrowserWindowSnapshot> {
+        let windows = self.windows.lock().expect("windows lock");
+        let win = windows.get(window_id)?;
+        let tabs_map = self.tabs.lock().expect("tabs lock");
+
+        let tabs: Vec<TabSnapshot> = win
+            .tab_order
+            .iter()
+            .filter_map(|tid| tabs_map.get(tid).map(|t| t.snapshot.clone()))
+            .collect();
+
+        let total_tabs = tabs_map.len();
+        let hibernated_tabs = tabs_map.values().filter(|t| t.snapshot.is_hibernated).count();
+        let active_tabs = total_tabs.saturating_sub(hibernated_tabs);
+        drop(tabs_map);
+
+        let workspaces = self.db.list_workspaces().unwrap_or_default();
+        let suite_config = load_config(&self.paths.config_path).unwrap_or_default();
+        let shield_enabled = *self.shield_enabled.read().expect("shield enabled");
+        let shield = self
+            .shield
+            .read()
+            .expect("shield read")
+            .stats(shield_enabled, self.total_blocked.load(Ordering::Relaxed));
+        let memory = collect_browser_memory_snapshot(active_tabs, hibernated_tabs, total_tabs);
+
+        Some(BrowserWindowSnapshot {
+            window_id: win.window_id.clone(),
+            active_tab_id: win.active_tab_id.clone(),
+            split_tab_id: win.split_tab_id.clone(),
+            active_workspace_id: win.active_workspace_id.clone(),
+            layout_mode: win.layout_mode,
+            show_bookmarks_bar: win.show_bookmarks_bar,
+            drawer: win.drawer,
+            overlay: win.overlay.clone(),
+            omnibox_query: win.omnibox_query.clone(),
+            tabs,
+            workspaces,
+            suite_config,
+            profile_slug: self.profile_slug.clone(),
+            is_incognito: self.is_incognito,
+            shield,
+            memory,
+            default_search_engine: self.default_search_engine.read().expect("engine").clone(),
+            hibernation_timeout_secs: self.hibernation_timeout_secs.load(Ordering::Relaxed),
+            google_suggest_enabled: *self.google_suggest_enabled.read().expect("suggest"),
+        })
+    }
+
+    pub fn emit_window_state(&self, app: &AppHandle, window_id: &str) {
+        if let Some(snap) = self.build_window_snapshot(window_id) {
+            let _ = app.emit("beyondcraft://state-updated", &snap);
+        }
+    }
+
+    pub fn persist_session(&self) {
+        if self.is_incognito {
+            return;
+        }
+        let windows = self.windows.lock().expect("windows");
+        let tabs = self.tabs.lock().expect("tabs");
+        let mut records = Vec::new();
+        let mut order = 0i64;
+        for (wid, win) in windows.iter() {
+            for tid in &win.tab_order {
+                if let Some(tab) = tabs.get(tid) {
+                    records.push(SavedTabRecord {
+                        id: tab.snapshot.id.clone(),
+                        window_id: wid.clone(),
+                        workspace_id: tab.snapshot.workspace_id.clone(),
+                        url: tab.snapshot.url.clone(),
+                        title: tab.snapshot.title.clone(),
+                        is_pinned: tab.snapshot.is_pinned,
+                        sort_order: order,
+                    });
+                    order += 1;
+                }
+            }
+        }
+        let _ = self.db.save_session_tabs(&records);
+    }
+
+    pub fn sync_window_layout(&self, app: &AppHandle, window_id: &str) {
+        let (cfg, active_tab, split_tab, tab_order) = {
+            let windows = self.windows.lock().expect("windows");
+            let Some(win) = windows.get(window_id) else {
+                return;
+            };
+            (
+                WindowLayoutConfig {
+                    window_width: win.width,
+                    window_height: win.height,
+                    mode: win.layout_mode,
+                    show_bookmarks_bar: win.show_bookmarks_bar,
+                    drawer: win.drawer,
+                    split_active: win.split_tab_id.is_some(),
+                    split_ratio: win.split_ratio,
+                    overlay_open: win.overlay != OverlayKind::None,
+                },
+                win.active_tab_id.clone(),
+                win.split_tab_id.clone(),
+                win.tab_order.clone(),
+            )
+        };
+
+        let computed = compute_window_layout(&cfg);
+
+        // 1. Top bar
+        if let Some(top_wv) = app.get_webview(&format!("{window_id}-top")) {
+            let _ = top_wv.set_position(LogicalPosition::new(computed.top_bar.x, computed.top_bar.y));
+            let _ = top_wv.set_size(LogicalSize::new(computed.top_bar.width, computed.top_bar.height));
+        }
+
+        // 2. Sidebar
+        if let Some(side_wv) = app.get_webview(&format!("{window_id}-sidebar")) {
+            if let Some(rect) = computed.sidebar {
+                let _ = side_wv.set_position(LogicalPosition::new(rect.x, rect.y));
+                let _ = side_wv.set_size(LogicalSize::new(rect.width, rect.height));
+                set_webview_visible(&side_wv, true);
+            } else {
+                set_webview_visible(&side_wv, false);
+            }
+        }
+
+        // 3. Tabs (hide all non-visible; position primary & optional split pane; temporarily yield when overlay open)
+        let overlay_open = computed.overlay.is_some();
+        for tid in &tab_order {
+            if let Some(tab_wv) = app.get_webview(tid) {
+                if !overlay_open && active_tab.as_deref() == Some(tid.as_str()) {
+                    let r = computed.primary_content;
+                    let _ = tab_wv.set_position(LogicalPosition::new(r.x, r.y));
+                    let _ = tab_wv.set_size(LogicalSize::new(r.width, r.height));
+                    set_webview_visible(&tab_wv, true);
+                } else if !overlay_open
+                    && split_tab.as_deref() == Some(tid.as_str())
+                    && computed.secondary_content.is_some()
+                {
+                    let r = computed.secondary_content.expect("split rect");
+                    let _ = tab_wv.set_position(LogicalPosition::new(r.x, r.y));
+                    let _ = tab_wv.set_size(LogicalSize::new(r.width, r.height));
+                    set_webview_visible(&tab_wv, true);
+                } else {
+                    set_webview_visible(&tab_wv, false);
+                }
+            }
+        }
+
+        // 4. Overlay surface (guaranteed zero HWND airspace clipping)
+        if let Some(ov_wv) = app.get_webview(&format!("{window_id}-overlay")) {
+            if let Some(rect) = computed.overlay {
+                let _ = ov_wv.set_position(LogicalPosition::new(rect.x, rect.y));
+                let _ = ov_wv.set_size(LogicalSize::new(rect.width, rect.height));
+                set_webview_visible(&ov_wv, true);
+                raise_overlay_webview(&ov_wv);
+                let _ = ov_wv.set_focus();
+            } else {
+                set_webview_visible(&ov_wv, false);
+            }
+        }
+    }
+
+    pub fn create_browser_window(
+        self: &Arc<Self>,
+        app: &AppHandle,
+        initial_urls: Vec<String>,
+    ) -> Result<String, String> {
+        let wid = format!("win-{}", &Uuid::new_v4().simple().to_string()[..8]);
+        let width = 1320.0;
+        let height = 840.0;
+
+        let window = tauri::window::WindowBuilder::new(app, &wid)
+            .title(if self.is_incognito {
+                "BeyondCraft (Incognito)"
+            } else {
+                "BeyondCraft"
+            })
+            .inner_size(width, height)
+            .min_inner_size(760.0, 520.0)
+            .decorations(false)
+            .center()
+            .build()
+            .map_err(|e| e.to_string())?;
+
+        // Mount Top Chrome, Sidebar, and Overlay child webviews using identical canonical env spec
+        let top_builder = configure_webview_builder(
+            tauri::webview::WebviewBuilder::new(
+                format!("{wid}-top"),
+                WebviewUrl::App(PathBuf::from(format!("index.html#/chrome-top?win={wid}"))),
+            ),
+            &self.env_spec,
+        );
+        window
+            .add_child(
+                top_builder,
+                LogicalPosition::new(0.0, 0.0),
+                LogicalSize::new(width, 106.0),
+            )
+            .map_err(|e| e.to_string())?;
+
+        let side_builder = configure_webview_builder(
+            tauri::webview::WebviewBuilder::new(
+                format!("{wid}-sidebar"),
+                WebviewUrl::App(PathBuf::from(format!(
+                    "index.html#/chrome-sidebar?win={wid}"
+                ))),
+            ),
+            &self.env_spec,
+        );
+        let side_wv = window
+            .add_child(
+                side_builder,
+                LogicalPosition::new(0.0, 106.0),
+                LogicalSize::new(240.0, height - 106.0),
+            )
+            .map_err(|e| e.to_string())?;
+        set_webview_visible(&side_wv, false);
+
+        let overlay_builder = configure_webview_builder(
+            tauri::webview::WebviewBuilder::new(
+                format!("{wid}-overlay"),
+                WebviewUrl::App(PathBuf::from(format!(
+                    "index.html#/chrome-overlay?win={wid}"
+                ))),
+            ),
+            &self.env_spec,
+        );
+        let ov_wv = window
+            .add_child(
+                overlay_builder,
+                LogicalPosition::new(0.0, 106.0),
+                LogicalSize::new(width, height - 106.0),
+            )
+            .map_err(|e| e.to_string())?;
+        set_webview_visible(&ov_wv, false);
+
+        {
+            let mut windows = self.windows.lock().expect("windows");
+            windows.insert(
+                wid.clone(),
+                WindowRuntime {
+                    window_id: wid.clone(),
+                    active_tab_id: None,
+                    split_tab_id: None,
+                    active_workspace_id: "main".to_string(),
+                    layout_mode: LayoutMode::Horizontal,
+                    show_bookmarks_bar: true,
+                    drawer: SidebarDrawer::None,
+                    overlay: OverlayKind::None,
+                    omnibox_query: String::new(),
+                    width,
+                    height,
+                    split_ratio: 0.5,
+                    tab_order: Vec::new(),
+                },
+            );
+        }
+
+        // Attach resize & close listeners
+        let state_ref = Arc::clone(self);
+        let app_ref = app.clone();
+        let wid_ref = wid.clone();
+        window.on_window_event(move |event| match event {
+            WindowEvent::Resized(size) => {
+                let scale = app_ref
+                    .get_window(&wid_ref)
+                    .and_then(|w| w.scale_factor().ok())
+                    .unwrap_or(1.0);
+                let logical_w = (size.width as f64) / scale;
+                let logical_h = (size.height as f64) / scale;
+                if logical_w > 100.0 && logical_h > 100.0 {
+                    if let Ok(mut wins) = state_ref.windows.lock() {
+                        if let Some(w) = wins.get_mut(&wid_ref) {
+                            w.width = logical_w;
+                            w.height = logical_h;
+                        }
+                    }
+                    state_ref.sync_window_layout(&app_ref, &wid_ref);
+                }
+            }
+            WindowEvent::CloseRequested { .. } => {
+                state_ref.persist_session();
+                if let Ok(mut wins) = state_ref.windows.lock() {
+                    if let Some(removed) = wins.remove(&wid_ref) {
+                        if let Ok(mut tabs) = state_ref.tabs.lock() {
+                            for tid in removed.tab_order {
+                                tabs.remove(&tid);
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
+        });
+
+        let urls = if initial_urls.is_empty() {
+            vec!["beyondcraft://newtab".to_string()]
+        } else {
+            initial_urls
+        };
+        for url in urls {
+            let _ = self.open_tab(app, &wid, &url, None, true);
+        }
+
+        self.sync_window_layout(app, &wid);
+        self.emit_window_state(app, &wid);
+        Ok(wid)
+    }
+
+    pub fn open_tab(
+        self: &Arc<Self>,
+        app: &AppHandle,
+        window_id: &str,
+        url: &str,
+        workspace_id: Option<String>,
+        activate: bool,
+    ) -> Result<String, String> {
+        let Some(window) = app.get_window(window_id) else {
+            return Err(format!("Window not found: {window_id}"));
+        };
+
+        let tid = format!("tab-{}", &Uuid::new_v4().simple().to_string()[..10]);
+        let ws = workspace_id.unwrap_or_else(|| {
+            self.windows
+                .lock()
+                .expect("windows")
+                .get(window_id)
+                .map(|w| w.active_workspace_id.clone())
+                .unwrap_or_else(|| "main".to_string())
+        });
+
+        let initial_title = if url == "beyondcraft://newtab" {
+            "New Tab".to_string()
+        } else if let Some(p) = url.strip_prefix("beyondcraft://") {
+            format!("BeyondCraft · {}", p)
+        } else {
+            url.to_string()
+        };
+
+        let wv_url = Self::webview_url_for_tab(url);
+        let builder = configure_webview_builder(
+            tauri::webview::WebviewBuilder::new(&tid, wv_url),
+            &self.env_spec,
+        );
+        let tab_wv = window
+            .add_child(
+                builder,
+                LogicalPosition::new(0.0, 106.0),
+                LogicalSize::new(1000.0, 680.0),
+            )
+            .map_err(|e| e.to_string())?;
+
+        attach_tab_com_hooks(&tab_wv, Arc::clone(self), app.clone(), window_id.to_string(), tid.clone());
+
+        {
+            let mut tabs = self.tabs.lock().expect("tabs");
+            tabs.insert(
+                tid.clone(),
+                TabRuntime {
+                    snapshot: TabSnapshot {
+                        id: tid.clone(),
+                        window_id: window_id.to_string(),
+                        workspace_id: ws,
+                        title: initial_title,
+                        url: url.to_string(),
+                        favicon_url: None,
+                        is_loading: !Self::is_internal_url(url),
+                        can_go_back: false,
+                        can_go_forward: false,
+                        is_pinned: false,
+                        is_muted: false,
+                        is_audible: false,
+                        is_hibernated: false,
+                        zoom_factor: 1.0,
+                        blocked_count: 0,
+                    },
+                    last_active_at: Instant::now(),
+                },
+            );
+        }
+
+        {
+            let mut windows = self.windows.lock().expect("windows");
+            if let Some(win) = windows.get_mut(window_id) {
+                win.tab_order.push(tid.clone());
+                if activate || win.active_tab_id.is_none() {
+                    win.active_tab_id = Some(tid.clone());
+                    win.overlay = OverlayKind::None;
+                }
+            }
+        }
+
+        self.sync_window_layout(app, window_id);
+        self.emit_window_state(app, window_id);
+        self.persist_session();
+        Ok(tid)
+    }
+
+    pub fn activate_tab(&self, app: &AppHandle, window_id: &str, tab_id: &str) {
+        let mut was_hibernated = false;
+        if let Ok(mut tabs) = self.tabs.lock() {
+            if let Some(tab) = tabs.get_mut(tab_id) {
+                was_hibernated = tab.snapshot.is_hibernated;
+                tab.snapshot.is_hibernated = false;
+                tab.last_active_at = Instant::now();
+            }
+        }
+
+        if was_hibernated {
+            if let Some(wv) = app.get_webview(tab_id) {
+                resume_tab_webview(&wv);
+            }
+        }
+
+        if let Ok(mut wins) = self.windows.lock() {
+            if let Some(win) = wins.get_mut(window_id) {
+                win.active_tab_id = Some(tab_id.to_string());
+                win.overlay = OverlayKind::None;
+            }
+        }
+
+        self.sync_window_layout(app, window_id);
+        self.emit_window_state(app, window_id);
+    }
+
+    pub fn close_tab(self: &Arc<Self>, app: &AppHandle, window_id: &str, tab_id: &str) {
+        if let Some(wv) = app.get_webview(tab_id) {
+            let _ = wv.close();
+        }
+
+        let removed_tab = self.tabs.lock().expect("tabs").remove(tab_id);
+        if let Some(rt) = removed_tab {
+            let mut closed = self.closed_tabs.lock().expect("closed");
+            closed.push(ClosedTabEntry {
+                workspace_id: rt.snapshot.workspace_id,
+                url: rt.snapshot.url,
+                title: rt.snapshot.title,
+            });
+            if closed.len() > 40 {
+                closed.remove(0);
+            }
+        }
+
+        let mut needs_replacement = false;
+        if let Ok(mut wins) = self.windows.lock() {
+            if let Some(win) = wins.get_mut(window_id) {
+                let idx = win.tab_order.iter().position(|id| id == tab_id);
+                win.tab_order.retain(|id| id != tab_id);
+                if win.split_tab_id.as_deref() == Some(tab_id) {
+                    win.split_tab_id = None;
+                }
+                if win.active_tab_id.as_deref() == Some(tab_id) {
+                    if win.tab_order.is_empty() {
+                        win.active_tab_id = None;
+                        needs_replacement = true;
+                    } else {
+                        let next_idx = idx.unwrap_or(0).min(win.tab_order.len() - 1);
+                        win.active_tab_id = Some(win.tab_order[next_idx].clone());
+                    }
+                }
+            }
+        }
+
+        if needs_replacement {
+            let _ = self.open_tab(app, window_id, "beyondcraft://newtab", None, true);
+        } else {
+            self.sync_window_layout(app, window_id);
+            self.emit_window_state(app, window_id);
+            self.persist_session();
+        }
+    }
+
+    pub fn hibernate_tab(&self, app: &AppHandle, tab_id: &str) -> bool {
+        let (window_id, is_active) = {
+            let tabs = self.tabs.lock().expect("tabs");
+            let Some(tab) = tabs.get(tab_id) else {
+                return false;
+            };
+            let wid = tab.snapshot.window_id.clone();
+            let active = self
+                .windows
+                .lock()
+                .expect("windows")
+                .get(&wid)
+                .map(|w| {
+                    w.active_tab_id.as_deref() == Some(tab_id)
+                        || w.split_tab_id.as_deref() == Some(tab_id)
+                })
+                .unwrap_or(false);
+            (wid, active)
+        };
+
+        if is_active {
+            return false;
+        }
+
+        if let Some(wv) = app.get_webview(tab_id) {
+            suspend_tab_webview(&wv);
+        }
+        if let Ok(mut tabs) = self.tabs.lock() {
+            if let Some(tab) = tabs.get_mut(tab_id) {
+                tab.snapshot.is_hibernated = true;
+            }
+        }
+        self.emit_window_state(app, &window_id);
+        true
+    }
+
+    pub fn run_auto_hibernation(&self, app: &AppHandle, force_all_idle: bool) -> usize {
+        let timeout = if force_all_idle {
+            1
+        } else {
+            self.hibernation_timeout_secs.load(Ordering::Relaxed)
+        };
+        let active_set: HashSet<String> = {
+            let wins = self.windows.lock().expect("windows");
+            let mut set = HashSet::new();
+            for w in wins.values() {
+                if let Some(id) = &w.active_tab_id {
+                    set.insert(id.clone());
+                }
+                if let Some(id) = &w.split_tab_id {
+                    set.insert(id.clone());
+                }
+            }
+            set
+        };
+
+        let inputs: Vec<HibernationCandidateInput> = {
+            let tabs = self.tabs.lock().expect("tabs");
+            tabs.values()
+                .map(|t| HibernationCandidateInput {
+                    tab_id: t.snapshot.id.clone(),
+                    is_active: active_set.contains(&t.snapshot.id),
+                    is_pinned: t.snapshot.is_pinned,
+                    is_audible: t.snapshot.is_audible,
+                    is_hibernated: t.snapshot.is_hibernated,
+                    is_internal: Self::is_internal_url(&t.snapshot.url),
+                    idle_seconds: if force_all_idle {
+                        10
+                    } else {
+                        t.last_active_at.elapsed().as_secs()
+                    },
+                })
+                .collect()
+        };
+
+        let targets = select_hibernation_candidates(&inputs, timeout);
+        let mut count = 0usize;
+        for tid in targets {
+            if self.hibernate_tab(app, &tid) {
+                count += 1;
+            }
+        }
+        count
+    }
+}

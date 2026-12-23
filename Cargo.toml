@@ -24,7 +24,7 @@ sysinfo = "0.33"
 chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
-adblock = "0.13"
+adblock = { version = "0.13", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
 url = "2"
 tempfile = "3"
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
