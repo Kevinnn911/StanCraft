@@ -5,4 +5,5 @@ pub mod error;
 pub mod monitor;
 pub mod paths;
 pub mod registry;
+pub mod updater;
 pub mod webview_dll;
