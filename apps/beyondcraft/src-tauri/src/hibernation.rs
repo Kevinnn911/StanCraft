@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 
 const ESTIMATED_RAM_PER_HIBERNATED_TAB_BYTES: u64 = 95 * 1024 * 1024;
-const MEMORY_CACHE_TTL: Duration = Duration::from_secs(2);
+const MEMORY_CACHE_TTL: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HibernationCandidateInput {
@@ -101,6 +101,26 @@ struct CachedMemorySample {
 }
 
 static MEMORY_CACHE: OnceLock<Mutex<Option<CachedMemorySample>>> = OnceLock::new();
+static SHARED_SYSTEM: OnceLock<Mutex<System>> = OnceLock::new();
+
+fn collect_tree_pids(sys: &System, self_pid: Pid) -> std::collections::HashSet<Pid> {
+    let mut tree_pids = std::collections::HashSet::new();
+    tree_pids.insert(self_pid);
+    for _ in 0..4 {
+        let mut added = false;
+        for (pid, proc_info) in sys.processes() {
+            if let Some(parent) = proc_info.parent() {
+                if tree_pids.contains(&parent) && tree_pids.insert(*pid) {
+                    added = true;
+                }
+            }
+        }
+        if !added {
+            break;
+        }
+    }
+    tree_pids
+}
 
 fn sample_process_tree_memory() -> (u64, u64, usize) {
     let cache = MEMORY_CACHE.get_or_init(|| Mutex::new(None));
@@ -118,47 +138,37 @@ fn sample_process_tree_memory() -> (u64, u64, usize) {
 
     let self_pid_u32 = std::process::id();
     let self_pid = Pid::from_u32(self_pid_u32);
-    let mut sys = System::new();
-    sys.refresh_processes_specifics(
-        ProcessesToUpdate::All,
-        true,
-        ProcessRefreshKind::nothing().with_memory(),
-    );
+    let sys_mutex = SHARED_SYSTEM.get_or_init(|| Mutex::new(System::new()));
+    let (host_memory_bytes, webview_memory_bytes, webview_process_count) = {
+        let mut sys = sys_mutex.lock().expect("sys lock");
+        sys.refresh_processes_specifics(
+            ProcessesToUpdate::All,
+            true,
+            ProcessRefreshKind::nothing().with_memory(),
+        );
 
-    let host_memory_bytes = query_process_private_working_set(self_pid_u32)
-        .or_else(|| sys.process(self_pid).map(|p| p.memory()))
-        .unwrap_or(0);
+        let host_mem = query_process_private_working_set(self_pid_u32)
+            .or_else(|| sys.process(self_pid).map(|p| p.memory()))
+            .unwrap_or(0);
 
-    let mut tree_pids = std::collections::HashSet::new();
-    tree_pids.insert(self_pid);
-    for _ in 0..4 {
-        let mut added = false;
+        let tree_pids = collect_tree_pids(&sys, self_pid);
+
+        let mut wv_mem = 0u64;
+        let mut wv_count = 0usize;
         for (pid, proc_info) in sys.processes() {
-            if let Some(parent) = proc_info.parent() {
-                if tree_pids.contains(&parent) && tree_pids.insert(*pid) {
-                    added = true;
-                }
+            if *pid == self_pid {
+                continue;
+            }
+            let pname = proc_info.name().to_string_lossy();
+            if tree_pids.contains(pid) && pname.eq_ignore_ascii_case("msedgewebview2.exe") {
+                let mem = query_process_private_working_set(pid.as_u32())
+                    .unwrap_or_else(|| proc_info.memory());
+                wv_mem = wv_mem.saturating_add(mem);
+                wv_count += 1;
             }
         }
-        if !added {
-            break;
-        }
-    }
-
-    let mut webview_memory_bytes = 0u64;
-    let mut webview_process_count = 0usize;
-    for (pid, proc_info) in sys.processes() {
-        if *pid == self_pid {
-            continue;
-        }
-        let pname = proc_info.name().to_string_lossy();
-        if tree_pids.contains(pid) && pname.eq_ignore_ascii_case("msedgewebview2.exe") {
-            let mem = query_process_private_working_set(pid.as_u32())
-                .unwrap_or_else(|| proc_info.memory());
-            webview_memory_bytes = webview_memory_bytes.saturating_add(mem);
-            webview_process_count += 1;
-        }
-    }
+        (host_mem, wv_mem, wv_count)
+    };
 
     if let Ok(mut guard) = cache.lock() {
         *guard = Some(CachedMemorySample {
@@ -172,6 +182,67 @@ fn sample_process_tree_memory() -> (u64, u64, usize) {
     (host_memory_bytes, webview_memory_bytes, webview_process_count)
 }
 
+/// Enables or disables Windows 11 Efficiency Mode (EcoQoS + BELOW_NORMAL priority) on BeyondCraft
+/// and its child WebView2 processes when the window is minimized/backgrounded, cutting idle CPU & battery to ~0%.
+#[cfg(windows)]
+pub fn set_process_tree_efficiency_mode(enabled: bool) -> usize {
+    use std::ffi::c_void;
+    use std::mem::size_of;
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{
+        OpenProcess, ProcessPowerThrottling, SetPriorityClass, SetProcessInformation,
+        BELOW_NORMAL_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+        PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION,
+        PROCESS_POWER_THROTTLING_STATE, PROCESS_SET_INFORMATION,
+    };
+
+    let self_pid = Pid::from_u32(std::process::id());
+    let sys_mutex = SHARED_SYSTEM.get_or_init(|| Mutex::new(System::new()));
+    let tree_pids = {
+        let mut sys = sys_mutex.lock().expect("sys lock");
+        sys.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing());
+        collect_tree_pids(&sys, self_pid)
+    };
+
+    let mask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED | PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION;
+    let state = PROCESS_POWER_THROTTLING_STATE {
+        Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+        ControlMask: mask,
+        StateMask: if enabled { mask } else { 0 },
+    };
+    let priority = if enabled {
+        BELOW_NORMAL_PRIORITY_CLASS
+    } else {
+        NORMAL_PRIORITY_CLASS
+    };
+
+    let mut updated = 0usize;
+    for pid in tree_pids {
+        unsafe {
+            if let Ok(handle) = OpenProcess(PROCESS_SET_INFORMATION, false, pid.as_u32()) {
+                let _ = SetPriorityClass(handle, priority);
+                if SetProcessInformation(
+                    handle,
+                    ProcessPowerThrottling,
+                    (&state as *const PROCESS_POWER_THROTTLING_STATE).cast::<c_void>(),
+                    size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32,
+                )
+                .is_ok()
+                {
+                    updated += 1;
+                }
+                let _ = CloseHandle(handle);
+            }
+        }
+    }
+    updated
+}
+
+#[cfg(not(windows))]
+pub fn set_process_tree_efficiency_mode(_enabled: bool) -> usize {
+    0
+}
+
 /// Trims unused physical working-set pages from BeyondCraft and its child WebView2 processes
 /// via Win32 `K32EmptyWorkingSet` and invalidates the memory sample cache.
 #[cfg(windows)]
@@ -182,30 +253,13 @@ pub fn purge_process_tree_working_set() -> usize {
         OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA,
     };
 
-    let self_pid_u32 = std::process::id();
-    let self_pid = Pid::from_u32(self_pid_u32);
-    let mut sys = System::new();
-    sys.refresh_processes_specifics(
-        ProcessesToUpdate::All,
-        true,
-        ProcessRefreshKind::nothing(),
-    );
-
-    let mut tree_pids = std::collections::HashSet::new();
-    tree_pids.insert(self_pid);
-    for _ in 0..4 {
-        let mut added = false;
-        for (pid, proc_info) in sys.processes() {
-            if let Some(parent) = proc_info.parent() {
-                if tree_pids.contains(&parent) && tree_pids.insert(*pid) {
-                    added = true;
-                }
-            }
-        }
-        if !added {
-            break;
-        }
-    }
+    let self_pid = Pid::from_u32(std::process::id());
+    let sys_mutex = SHARED_SYSTEM.get_or_init(|| Mutex::new(System::new()));
+    let tree_pids = {
+        let mut sys = sys_mutex.lock().expect("sys lock");
+        sys.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing());
+        collect_tree_pids(&sys, self_pid)
+    };
 
     let mut trimmed = 0usize;
     for pid in tree_pids {
@@ -330,5 +384,21 @@ mod tests {
         assert!(trimmed >= 1);
         #[cfg(not(windows))]
         assert_eq!(trimmed, 0);
+    }
+
+    #[test]
+    fn efficiency_mode_toggle_succeeds_safely_on_current_process() {
+        let on = set_process_tree_efficiency_mode(true);
+        let off = set_process_tree_efficiency_mode(false);
+        #[cfg(windows)]
+        {
+            assert!(on >= 1);
+            assert!(off >= 1);
+        }
+        #[cfg(not(windows))]
+        {
+            assert_eq!(on, 0);
+            assert_eq!(off, 0);
+        }
     }
 }

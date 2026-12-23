@@ -1113,6 +1113,7 @@ pub fn update_browser_settings(
     }
     if let Some(cfg) = input.suite_config {
         save_config(&state.paths.config_path, &cfg).map_err(|e| e.to_string())?;
+        *state.suite_config.write().expect("suite_config") = cfg;
     }
     if let Ok(wid) = resolve_window_id(&state, input.window_id) {
         state.emit_window_state(&app, &wid);

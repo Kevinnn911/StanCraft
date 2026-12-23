@@ -15,7 +15,7 @@ pub const CLEAN_CHROMIUM_USER_AGENT: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36";
 
 pub const CANONICAL_ADDITIONAL_ARGS: &str =
-    "--enable-low-end-device-mode --force-gpu-mem-available-mb=32 --num-raster-threads=1 --process-per-site --renderer-process-limit=2 --js-flags=--lite-mode --disable-site-isolation-trials --enable-aggressive-domstorage-flushing --disable-accelerated-2d-canvas --disable-gpu-shader-disk-cache --gpu-program-cache-size-kb=1024 --disable-crash-reporter --disable-background-networking --disable-component-update --disable-domain-reliability --disable-sync --no-pings --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,msEdgeSidebarV2,OptimizationHints,Translate,MediaRouter,CalculateNativeWinOcclusion,Prerender2,BackForwardCache";
+    "--enable-low-end-device-mode --force-gpu-mem-available-mb=32 --num-raster-threads=1 --process-per-site --renderer-process-limit=1 --js-flags=--lite-mode --v8-cache-options=none --disk-cache-size=52428800 --media-cache-size=33554432 --disable-site-isolation-trials --enable-aggressive-domstorage-flushing --disable-accelerated-2d-canvas --disable-gpu-shader-disk-cache --gpu-program-cache-size-kb=1024 --disable-crash-reporter --disable-breakpad --disable-background-networking --disable-component-update --disable-domain-reliability --disable-sync --no-pings --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,msEdgeSidebarV2,OptimizationHints,Translate,MediaRouter,CalculateNativeWinOcclusion,Prerender2,BackForwardCache,AutofillServerCommunication,HeavyAdPrivacyMitigations,InterestFeedContentSuggestions,LensStandalone,MetricsReporting,PasswordLeakDetection,PreloadMediaEngagementData,PrivacySandboxAdsAPIsOverride,SparseProfileCache,SubresourceWebBundles";
 
 pub const ECO_MODE_GPU_ARGS: &str = "--disable-gpu --disable-gpu-compositing";
 
@@ -205,6 +205,38 @@ pub fn set_webview_visible(_webview: &Webview, _visible: bool) {}
 /// Overlay visibility is coordinated by yielding active tab webviews in `sync_window_layout`,
 /// so we intentionally avoid mutating the top-level OS window z-order via `ParentWindow`.
 pub fn raise_overlay_webview(_webview: &Webview) {}
+
+/// Strips hidden WebView2 memory hogs (swipe-navigation history screenshot bitmaps, status bar,
+/// and zoom/context bloat on chrome surfaces) via native COM `ICoreWebView2Settings`.
+#[cfg(windows)]
+pub fn apply_lean_webview_settings(webview: &Webview, is_chrome_ui: bool) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2Settings5, ICoreWebView2Settings6,
+    };
+    use windows::core::Interface;
+
+    let _ = webview.with_webview(move |platform_wv| unsafe {
+        if let Ok(core) = platform_wv.controller().CoreWebView2() {
+            if let Ok(settings) = core.Settings() {
+                let _ = settings.SetIsStatusBarEnabled(false);
+                if is_chrome_ui {
+                    let _ = settings.SetAreDefaultContextMenusEnabled(false);
+                    let _ = settings.SetIsZoomControlEnabled(false);
+                    if let Ok(s5) = settings.cast::<ICoreWebView2Settings5>() {
+                        let _ = s5.SetIsPinchZoomEnabled(false);
+                    }
+                }
+                if let Ok(s6) = settings.cast::<ICoreWebView2Settings6>() {
+                    // Prevents WebView2 from caching full-screen viewport bitmaps of every visited page in RAM
+                    let _ = s6.SetIsSwipeNavigationEnabled(false);
+                }
+            }
+        }
+    });
+}
+
+#[cfg(not(windows))]
+pub fn apply_lean_webview_settings(_webview: &Webview, _is_chrome_ui: bool) {}
 
 #[cfg(windows)]
 pub fn set_memory_usage_target_level(webview: &Webview, low: bool) {
@@ -706,6 +738,16 @@ pub fn attach_tab_com_hooks(
         let Ok(core) = controller.CoreWebView2() else {
             return;
         };
+
+        // 0. Strip swipe-screenshot history bitmaps & status-bar overhead
+        if let Ok(settings) = core.Settings() {
+            let _ = settings.SetIsStatusBarEnabled(false);
+            if let Ok(s6) = settings
+                .cast::<webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings6>()
+            {
+                let _ = s6.SetIsSwipeNavigationEnabled(false);
+            }
+        }
 
         // 1. Authenticated key-bridge init script on every document created
         let script_h = HSTRING::from(build_key_bridge_init_script(&state.bridge_token));
@@ -1293,8 +1335,9 @@ mod tests {
         assert!(!top_spec.user_agent.contains("Edg/"));
         assert!(top_spec.additional_browser_args.contains("--enable-low-end-device-mode"));
         assert!(top_spec.additional_browser_args.contains("--process-per-site"));
-        assert!(top_spec.additional_browser_args.contains("--renderer-process-limit=2"));
+        assert!(top_spec.additional_browser_args.contains("--renderer-process-limit=1"));
         assert!(top_spec.additional_browser_args.contains("--js-flags=--lite-mode"));
+        assert!(top_spec.additional_browser_args.contains("--v8-cache-options=none"));
         assert!(top_spec.additional_browser_args.contains("BackForwardCache"));
         assert!(!top_spec.additional_browser_args.contains("--enable-gpu-rasterization"));
 

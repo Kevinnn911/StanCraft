@@ -3,14 +3,15 @@
 use crate::adblock::{ShieldEngine, ShieldStats};
 use crate::hibernation::{
     collect_browser_memory_snapshot, purge_process_tree_working_set, select_hibernation_candidates,
-    BrowserMemorySnapshot, HibernationCandidateInput,
+    set_process_tree_efficiency_mode, BrowserMemorySnapshot, HibernationCandidateInput,
 };
 use crate::layout::{compute_window_layout, LayoutMode, SidebarDrawer, WindowLayoutConfig};
 use crate::storage::{BrowserDb, SavedTabRecord, WorkspaceRecord};
 use crate::webview_com::{
-    attach_tab_com_hooks, build_canonical_env_spec_with_eco, configure_webview_builder,
-    raise_overlay_webview, resume_tab_webview, set_memory_usage_target_level,
-    set_muted_for_webview, set_webview_visible, set_zoom_for_webview, WebViewEnvSpec,
+    apply_lean_webview_settings, attach_tab_com_hooks, build_canonical_env_spec_with_eco,
+    configure_webview_builder, raise_overlay_webview, resume_tab_webview,
+    set_memory_usage_target_level, set_muted_for_webview, set_webview_visible,
+    set_zoom_for_webview, WebViewEnvSpec,
 };
 use serde::{Deserialize, Serialize};
 use stancraft_core::config::{load_config, SuiteConfig};
@@ -125,6 +126,7 @@ pub struct BrowserState {
     pub hibernation_timeout_secs: AtomicU64,
     pub google_suggest_enabled: RwLock<bool>,
     pub eco_mode: RwLock<bool>,
+    pub suite_config: RwLock<SuiteConfig>,
     pub windows: Mutex<HashMap<String, WindowRuntime>>,
     pub tabs: Mutex<HashMap<String, TabRuntime>>,
     pub closed_tabs: Mutex<Vec<ClosedTabEntry>>,
@@ -191,7 +193,7 @@ impl BrowserState {
             .ok()
             .flatten()
             .and_then(|v| v.parse::<u64>().ok())
-            .unwrap_or(60);
+            .unwrap_or(45);
 
         let google_suggest_enabled = db
             .get_setting("google_suggest_enabled")
@@ -207,6 +209,7 @@ impl BrowserState {
             .map(|v| v != "false")
             .unwrap_or(true);
 
+        let suite_config = load_config(&paths.config_path).unwrap_or_default();
         let shield = ShieldEngine::new_with_baseline(&paths.adblock_dir, &custom_rules);
         let env_spec = build_canonical_env_spec_with_eco(&profile_dir, is_incognito, eco_mode);
         let bridge_token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
@@ -228,6 +231,7 @@ impl BrowserState {
             hibernation_timeout_secs: AtomicU64::new(hibernation_timeout_secs),
             google_suggest_enabled: RwLock::new(google_suggest_enabled),
             eco_mode: RwLock::new(eco_mode),
+            suite_config: RwLock::new(suite_config),
             windows: Mutex::new(HashMap::new()),
             tabs: Mutex::new(HashMap::new()),
             closed_tabs: Mutex::new(Vec::new()),
@@ -296,7 +300,7 @@ impl BrowserState {
         drop(tabs_map);
 
         let workspaces = self.db.list_workspaces().unwrap_or_default();
-        let suite_config = load_config(&self.paths.config_path).unwrap_or_default();
+        let suite_config = self.suite_config.read().expect("suite_config").clone();
         let shield_enabled = *self.shield_enabled.read().expect("shield enabled");
         let shield = self
             .shield
@@ -419,6 +423,7 @@ impl BrowserState {
                 None
             };
             if let Some(wv) = side_wv {
+                apply_lean_webview_settings(&wv, true);
                 let _ = wv.set_position(LogicalPosition::new(rect.x, rect.y));
                 let _ = wv.set_size(LogicalSize::new(rect.width, rect.height));
                 resume_tab_webview(&wv, true);
@@ -479,6 +484,7 @@ impl BrowserState {
                 None
             };
             if let Some(wv) = ov_wv {
+                apply_lean_webview_settings(&wv, true);
                 let _ = wv.set_position(LogicalPosition::new(rect.x, rect.y));
                 let _ = wv.set_size(LogicalSize::new(rect.width, rect.height));
                 resume_tab_webview(&wv, true);
@@ -532,6 +538,7 @@ impl BrowserState {
                 LogicalSize::new(width, 106.0),
             )
             .map_err(|e| e.to_string())?;
+        apply_lean_webview_settings(&top_wv, true);
         set_memory_usage_target_level(&top_wv, true);
 
         {
@@ -563,10 +570,12 @@ impl BrowserState {
         window.on_window_event(move |event| match event {
             WindowEvent::Resized(size) => {
                 if size.width == 0 && size.height == 0 {
-                    // Window minimized on Windows: trim unused RAM from our process tree immediately
+                    // Window minimized on Windows: engage Windows 11 Efficiency Mode (EcoQoS) & trim RAM immediately
+                    let _ = set_process_tree_efficiency_mode(true);
                     let _ = purge_process_tree_working_set();
                     return;
                 }
+                let _ = set_process_tree_efficiency_mode(false);
                 let scale = app_ref
                     .get_window(&wid_ref)
                     .and_then(|w| w.scale_factor().ok())

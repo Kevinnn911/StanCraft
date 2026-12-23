@@ -1,6 +1,6 @@
 // File: apps/beyondcraft/ui/src/App.tsx
 
-import { useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { useTheme } from "@stancraft/ui";
 import { browserApi, type BeyondCraftApi } from "./lib/tauri";
 import type {
@@ -9,16 +9,37 @@ import type {
   DownloadRecord,
   HistoryEntry,
 } from "./types/browser";
-import { ChromeTop } from "./surfaces/ChromeTop";
-import { ChromeSidebar } from "./surfaces/ChromeSidebar";
-import { ChromeOverlay } from "./surfaces/ChromeOverlay";
-import { NewTabPage } from "./pages/NewTabPage";
-import { SettingsPage } from "./pages/SettingsPage";
-import { ExtensionsPage } from "./pages/ExtensionsPage";
-import { HistoryPage } from "./pages/HistoryPage";
-import { BookmarksPage } from "./pages/BookmarksPage";
-import { DownloadsPage } from "./pages/DownloadsPage";
-import { PerformancePage } from "./pages/PerformancePage";
+
+const ChromeTop = lazy(() =>
+  import("./surfaces/ChromeTop").then((m) => ({ default: m.ChromeTop })),
+);
+const ChromeSidebar = lazy(() =>
+  import("./surfaces/ChromeSidebar").then((m) => ({ default: m.ChromeSidebar })),
+);
+const ChromeOverlay = lazy(() =>
+  import("./surfaces/ChromeOverlay").then((m) => ({ default: m.ChromeOverlay })),
+);
+const NewTabPage = lazy(() =>
+  import("./pages/NewTabPage").then((m) => ({ default: m.NewTabPage })),
+);
+const SettingsPage = lazy(() =>
+  import("./pages/SettingsPage").then((m) => ({ default: m.SettingsPage })),
+);
+const ExtensionsPage = lazy(() =>
+  import("./pages/ExtensionsPage").then((m) => ({ default: m.ExtensionsPage })),
+);
+const HistoryPage = lazy(() =>
+  import("./pages/HistoryPage").then((m) => ({ default: m.HistoryPage })),
+);
+const BookmarksPage = lazy(() =>
+  import("./pages/BookmarksPage").then((m) => ({ default: m.BookmarksPage })),
+);
+const DownloadsPage = lazy(() =>
+  import("./pages/DownloadsPage").then((m) => ({ default: m.DownloadsPage })),
+);
+const PerformancePage = lazy(() =>
+  import("./pages/PerformancePage").then((m) => ({ default: m.PerformancePage })),
+);
 
 function parseHashRoute(): { route: string; windowId?: string } {
   const raw = window.location.hash.replace(/^#\/?/, "");
@@ -43,22 +64,28 @@ export function App({ api = browserApi }: { api?: BeyondCraftApi }): JSX.Element
     return () => window.removeEventListener("hashchange", onHashChange);
   }, []);
 
+  // Route-scoped SQLite loading: avoids querying history/downloads on ChromeTop or unrelated pages
   const refreshAll = useCallback(async () => {
     try {
       const snap = await api.getWindowSnapshot(loc.windowId);
       setSnapshot(snap);
-      const [bms, hist, dls] = await Promise.all([
-        api.listBookmarks(),
-        api.listHistory(undefined, 80),
-        api.listDownloads(),
-      ]);
-      setBookmarks(bms);
-      setHistory(hist);
-      setDownloads(dls);
+      if (loc.route === "chrome-sidebar") {
+        const [bms, hist, dls] = await Promise.all([
+          api.listBookmarks(),
+          api.listHistory(undefined, 80),
+          api.listDownloads(),
+        ]);
+        setBookmarks(bms);
+        setHistory(hist);
+        setDownloads(dls);
+      } else if (loc.route === "chrome-top" || loc.route === "newtab") {
+        const bms = await api.listBookmarks();
+        setBookmarks(bms);
+      }
     } catch {
       // Initial mount race before window state registers
     }
-  }, [api, loc.windowId]);
+  }, [api, loc.route, loc.windowId]);
 
   useEffect(() => {
     void refreshAll();
@@ -81,11 +108,14 @@ export function App({ api = browserApi }: { api?: BeyondCraftApi }): JSX.Element
     const shouldPoll = loc.route === "chrome-top" || loc.route === "performance";
     const interval = shouldPoll
       ? window.setInterval(() => {
+          if (document.hidden) {
+            return;
+          }
           void api
             .getWindowSnapshot(loc.windowId)
             .then((next) => active && setSnapshot(next))
             .catch(() => {});
-        }, 5000)
+        }, 10000)
       : null;
 
     return () => {
@@ -105,11 +135,13 @@ export function App({ api = browserApi }: { api?: BeyondCraftApi }): JSX.Element
     );
   }
 
+  let content: JSX.Element;
   switch (loc.route) {
     case "chrome-top":
-      return <ChromeTop snapshot={snapshot} bookmarks={bookmarks} api={api} />;
+      content = <ChromeTop snapshot={snapshot} bookmarks={bookmarks} api={api} />;
+      break;
     case "chrome-sidebar":
-      return (
+      content = (
         <ChromeSidebar
           snapshot={snapshot}
           bookmarks={bookmarks}
@@ -118,21 +150,32 @@ export function App({ api = browserApi }: { api?: BeyondCraftApi }): JSX.Element
           api={api}
         />
       );
+      break;
     case "chrome-overlay":
-      return <ChromeOverlay snapshot={snapshot} api={api} />;
+      content = <ChromeOverlay snapshot={snapshot} api={api} />;
+      break;
     case "settings":
-      return <SettingsPage snapshot={snapshot} api={api} />;
+      content = <SettingsPage snapshot={snapshot} api={api} />;
+      break;
     case "extensions":
-      return <ExtensionsPage snapshot={snapshot} api={api} />;
+      content = <ExtensionsPage snapshot={snapshot} api={api} />;
+      break;
     case "history":
-      return <HistoryPage snapshot={snapshot} api={api} />;
+      content = <HistoryPage snapshot={snapshot} api={api} />;
+      break;
     case "bookmarks":
-      return <BookmarksPage snapshot={snapshot} api={api} />;
+      content = <BookmarksPage snapshot={snapshot} api={api} />;
+      break;
     case "downloads":
-      return <DownloadsPage api={api} />;
+      content = <DownloadsPage api={api} />;
+      break;
     case "performance":
-      return <PerformancePage snapshot={snapshot} api={api} />;
+      content = <PerformancePage snapshot={snapshot} api={api} />;
+      break;
     default:
-      return <NewTabPage snapshot={snapshot} bookmarks={bookmarks} api={api} />;
+      content = <NewTabPage snapshot={snapshot} bookmarks={bookmarks} api={api} />;
+      break;
   }
+
+  return <Suspense fallback={<div className="h-screen bg-sc-bg" />}>{content}</Suspense>;
 }
