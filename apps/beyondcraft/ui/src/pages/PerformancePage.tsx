@@ -109,9 +109,9 @@ export function PerformancePage({
 
           <div className="mt-4 flex items-center justify-between border-t border-sc-border pt-3">
             <div>
-              <div className="text-xs font-semibold">Ultra-Lean Eco Mode (Disable GPU Process Bloat)</div>
+              <div className="text-xs font-semibold">Ultra-Lean Eco Mode (Default ON — Sub-100 MB Profile)</div>
               <div className="text-2xs text-sc-fg-muted">
-                Switches Chromium to CPU compositing (--disable-gpu) to cut an extra 60-100 MB RAM. Restart BeyondCraft to apply.
+                Disables heavy GPU tile pools (--disable-gpu) alongside V8 --lite-mode and auto working-set trim. Turn off if you need hardware WebGL/4K acceleration (restart to apply).
               </div>
             </div>
             <Toggle

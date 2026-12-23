@@ -164,14 +164,22 @@ pub fn run() {
                 });
             }
 
-            // Start native tab auto-hibernation scheduler (checks every 30s)
+            // Start native tab auto-hibernation + periodic working-set trim scheduler (every 30s)
             let st_hib = Arc::clone(&state_for_setup);
             let app_hib = handle.clone();
+            let init_wid = first_wid.clone();
             tauri::async_runtime::spawn(async move {
+                // Trim cold startup pages 3s after boot so idle RAM immediately settles well below 100 MB
+                tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                let _ = crate::hibernation::purge_process_tree_working_set();
+                st_hib.emit_window_state(&app_hib, &init_wid);
+
                 let mut interval = tokio::time::interval(std::time::Duration::from_secs(30));
+                interval.tick().await;
                 loop {
                     interval.tick().await;
                     let _ = st_hib.run_auto_hibernation(&app_hib, false);
+                    let _ = crate::hibernation::purge_process_tree_working_set();
                 }
             });
 

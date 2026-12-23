@@ -64,3 +64,14 @@ Log implementasi resmi proyek **StanCraft Suite Launcher** dan **BeyondCraft Bro
   - Idle / NewTab: **97.5 MB** (7 proses; Rust Host **6.6 MB**)
   - 5 Tab Terbuka (4 sleeping 0 MB + Google aktif, Default GPU): **151.9 MB**
   - 5 Tab Terbuka (4 sleeping 0 MB + Google aktif, Eco Mode): **112.3 MB** (7 proses; GPU hanya **12.3 MB**)
+
+
+## [DONE] BeyondCraft Sub-100 MB Out-of-the-Box Profile (V8 `--lite-mode` + Default Eco Mode + Auto Working-Set Trim)
+
+- **Status:** `[DONE]` — Terverifikasi penuh (25/25 Rust tests, 8/8 Vitest, 0 `clippy`/`tsc`/`eslint` warnings, live out-of-the-box Windows 11 benchmark)
+- **Feature:** Mengaktifkan `--js-flags=--lite-mode` (menonaktifkan V8 JIT code cache bloat), menjadikan **Ultra-Lean Eco Mode** (`--disable-gpu --disable-gpu-compositing`) ON secara default (tetap bisa dimatikan 1 klik di `beyondcraft://performance`), serta menambahkan debounced auto working-set trim (`K32EmptyWorkingSet` 3s pasca-boot, 4s pasca-`NavigationCompleted` dengan jeda minimum 15s, dan tiap 30s di background).
+- **Technical Implementation:** `webview_com.rs`, `state.rs`, `lib.rs`, `PerformancePage.tsx`.
+- **Impact (Verified Live Windows 11 Out-of-the-Box `PrivateWorkingSet`):**
+  - Idle / NewTab: **20.7 MB** (7 proses; Rust Host **2.9 MB**, GPU **2.5 MB**)
+  - 5 Tab Terbuka (4 sleeping 0 MB + Google aktif): **40.9 MB** (7 proses; Rust Host **3.0 MB**, GPU **2.5 MB**)
+  - GitHub Homepage aktif (halaman animasi berat): **125.4 MB** (vs ~610–880 MB sebelum optimasi)

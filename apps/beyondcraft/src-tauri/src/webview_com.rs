@@ -15,7 +15,7 @@ pub const CLEAN_CHROMIUM_USER_AGENT: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36";
 
 pub const CANONICAL_ADDITIONAL_ARGS: &str =
-    "--enable-low-end-device-mode --force-gpu-mem-available-mb=32 --num-raster-threads=1 --process-per-site --renderer-process-limit=2 --js-flags=--optimize-for-size --disable-site-isolation-trials --enable-aggressive-domstorage-flushing --disable-accelerated-2d-canvas --disable-gpu-shader-disk-cache --gpu-program-cache-size-kb=1024 --disable-background-networking --disable-component-update --disable-domain-reliability --disable-sync --no-pings --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,msEdgeSidebarV2,OptimizationHints,Translate,MediaRouter,CalculateNativeWinOcclusion,Prerender2,BackForwardCache";
+    "--enable-low-end-device-mode --force-gpu-mem-available-mb=32 --num-raster-threads=1 --process-per-site --renderer-process-limit=2 --js-flags=--lite-mode --disable-site-isolation-trials --enable-aggressive-domstorage-flushing --disable-accelerated-2d-canvas --disable-gpu-shader-disk-cache --gpu-program-cache-size-kb=1024 --disable-crash-reporter --disable-background-networking --disable-component-update --disable-domain-reliability --disable-sync --no-pings --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,msEdgeSidebarV2,OptimizationHints,Translate,MediaRouter,CalculateNativeWinOcclusion,Prerender2,BackForwardCache";
 
 pub const ECO_MODE_GPU_ARGS: &str = "--disable-gpu --disable-gpu-compositing";
 
@@ -886,6 +886,7 @@ pub fn attach_tab_com_hooks(
                 }
                 st.emit_window_state(&app_c, &wid);
                 st.persist_session();
+                st.schedule_debounced_ram_trim(app_c.clone(), wid.clone(), 4);
                 Ok(())
             }));
             let _ = core.add_NavigationCompleted(&handler, &mut token);
@@ -1276,7 +1277,7 @@ mod tests {
         assert!(top_spec.additional_browser_args.contains("--enable-low-end-device-mode"));
         assert!(top_spec.additional_browser_args.contains("--process-per-site"));
         assert!(top_spec.additional_browser_args.contains("--renderer-process-limit=2"));
-        assert!(top_spec.additional_browser_args.contains("--js-flags=--optimize-for-size"));
+        assert!(top_spec.additional_browser_args.contains("--js-flags=--lite-mode"));
         assert!(top_spec.additional_browser_args.contains("BackForwardCache"));
         assert!(!top_spec.additional_browser_args.contains("--enable-gpu-rasterization"));
 

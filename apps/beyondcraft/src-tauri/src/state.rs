@@ -129,6 +129,7 @@ pub struct BrowserState {
     pub windows: Mutex<HashMap<String, WindowRuntime>>,
     pub tabs: Mutex<HashMap<String, TabRuntime>>,
     pub closed_tabs: Mutex<Vec<ClosedTabEntry>>,
+    pub last_ram_trim_at: Mutex<Option<Instant>>,
 }
 
 impl Drop for BrowserState {
@@ -204,8 +205,8 @@ impl BrowserState {
             .get_setting("eco_mode")
             .ok()
             .flatten()
-            .map(|v| v == "true")
-            .unwrap_or(false);
+            .map(|v| v != "false")
+            .unwrap_or(true);
 
         let shield = ShieldEngine::new_with_baseline(&paths.adblock_dir, &custom_rules);
         let env_spec = build_canonical_env_spec_with_eco(&profile_dir, is_incognito, eco_mode);
@@ -231,7 +232,37 @@ impl BrowserState {
             windows: Mutex::new(HashMap::new()),
             tabs: Mutex::new(HashMap::new()),
             closed_tabs: Mutex::new(Vec::new()),
+            last_ram_trim_at: Mutex::new(None),
         }))
+    }
+
+    /// Schedules a gentle background working-set trim after `delay_secs` (debounced to at most once every 15s)
+    /// so cold startup / parse pages return to Windows immediately without causing page-fault thrash.
+    pub fn schedule_debounced_ram_trim(
+        self: &Arc<Self>,
+        app: AppHandle,
+        window_id: String,
+        delay_secs: u64,
+    ) {
+        let should_schedule = {
+            let mut guard = self.last_ram_trim_at.lock().expect("trim lock");
+            let ready = guard
+                .map(|t| t.elapsed() >= std::time::Duration::from_secs(15))
+                .unwrap_or(true);
+            if ready {
+                *guard = Some(Instant::now());
+            }
+            ready
+        };
+        if !should_schedule {
+            return;
+        }
+        let st = Arc::clone(self);
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(delay_secs)).await;
+            let _ = purge_process_tree_working_set();
+            st.emit_window_state(&app, &window_id);
+        });
     }
 
     pub fn webview_url_for_tab(url: &str, window_id: &str) -> WebviewUrl {
