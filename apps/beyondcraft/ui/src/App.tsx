@@ -12,6 +12,13 @@ import type {
 import { ChromeTop } from "./surfaces/ChromeTop";
 import { ChromeSidebar } from "./surfaces/ChromeSidebar";
 import { ChromeOverlay } from "./surfaces/ChromeOverlay";
+import { NewTabPage } from "./pages/NewTabPage";
+import { SettingsPage } from "./pages/SettingsPage";
+import { ExtensionsPage } from "./pages/ExtensionsPage";
+import { HistoryPage } from "./pages/HistoryPage";
+import { BookmarksPage } from "./pages/BookmarksPage";
+import { DownloadsPage } from "./pages/DownloadsPage";
+import { PerformancePage } from "./pages/PerformancePage";
 
 function parseHashRoute(): { route: string; windowId?: string } {
   const raw = window.location.hash.replace(/^#\/?/, "");
@@ -108,11 +115,19 @@ export function App({ api = browserApi }: { api?: BeyondCraftApi }): JSX.Element
       );
     case "chrome-overlay":
       return <ChromeOverlay snapshot={snapshot} api={api} />;
+    case "settings":
+      return <SettingsPage snapshot={snapshot} api={api} />;
+    case "extensions":
+      return <ExtensionsPage snapshot={snapshot} api={api} />;
+    case "history":
+      return <HistoryPage snapshot={snapshot} api={api} />;
+    case "bookmarks":
+      return <BookmarksPage snapshot={snapshot} api={api} />;
+    case "downloads":
+      return <DownloadsPage api={api} />;
+    case "performance":
+      return <PerformancePage snapshot={snapshot} api={api} />;
     default:
-      return (
-        <div className="flex h-screen items-center justify-center bg-sc-bg font-mono text-xs text-sc-fg-muted">
-          BeyondCraft internal route: {loc.route}
-        </div>
-      );
+      return <NewTabPage snapshot={snapshot} bookmarks={bookmarks} api={api} />;
   }
 }
