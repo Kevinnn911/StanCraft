@@ -3,3 +3,28 @@
 Log implementasi resmi proyek **StanCraft Suite Launcher** dan **BeyondCraft Browser** (`c:\CraftbyAlbert`).
 
 ---
+
+
+## [DONE] StanCraft Suite Launcher & BeyondCraft Lightweight Rust Browser v0.1.0
+
+- **Status:** `[DONE]` — Terverifikasi penuh (58/58 automated tests, 0 clippy/TS/ESLint warnings, portable release bundle built & live Windows 11 end-to-end verified)
+- **Feature:**
+  1. **Monorepo Open-Source Workspace (`c:\CraftbyAlbert`, MIT OR Apache-2.0):** Cargo workspace (`stancraft-core`, `stancraft`, `beyondcraft`) + npm workspace (`@stancraft/ui`, `@stancraft/launcher-ui`, `@beyondcraft/browser-ui`) dengan Spec-Driven Development (`.github/specs/product.md`, `.github/specs/tech.md`).
+  2. **Shared Core (`crates/stancraft-core`):**
+     - Portable-first storage resolver (`c:\CraftbyAlbert\.stancraft\` via `.stancraft-root.json`) dengan perpindahan non-destruktif `Portable <-> %LOCALAPPDATA%\StanCraft` dan lock-guard saat BeyondCraft masih berjalan.
+     - Atomic JSON `SuiteConfig`, `AppRegistry` dengan auto-seeding **BeyondCraft** dan **Craft Anything v0.7.0** (file asli di `C:\CraftbyAlbert\Craft Anything\` tetap 100% utuh, pembacaan versi PE cepat hanya di section `.rsrc`), `sysinfo` process monitor, serta GitHub Releases SemVer updater dengan verifikasi SHA-256 dan zip-slip guard dua tahap.
+  3. **Monochrome Industrial Design System (`packages/stancraft-ui`):** Palet Monochrome Industrial (Dark default + Light + System Auto) terinspirasi ArtCraft/Linear/Vercel, ikon SVG monokrom Lucide, tanpa emoji di kode/UI, dan komponen primitif reusable (`Button`, `Badge`, `Card`, `Input`, `Modal`, `Toggle`, `Kbd`, `CommandDialog`, `useTheme`).
+  4. **StanCraft Suite Launcher (`apps/stancraft`):** Hub desktop Tauri v2 + Windows System Tray, pemantauan status/RAM/ukuran disk live, Command Palette (`Ctrl+K`), panel tambah aplikasi (Local `.exe` & GitHub Releases + progress streaming + revert ke binary asli), serta kontrol Storage Portability dan Theme yang tersinkronisasi dengan BeyondCraft.
+  5. **BeyondCraft Lightweight Rust Browser (`apps/beyondcraft`):**
+     - **Engine & Multi-WebView LayoutManager:** Windows 11 OS WebView2 Runtime (Chromium v159) dengan canonical `WebViewEnvSpec` untuk mencegah `0x8007139F`, mendukung 3 layout adaptif (Top Horizontal Tabs ala Chrome, Vertical Sidebar Tabs + Workspaces, Zen Compact Mode), Split View side-by-side, dedicated Overlay surface, dan Multi-Window (`Ctrl+N`) dengan `?win=` scoping.
+     - **Per-Profile Named Pipe Single-Instance & Incognito Isolation:** Lock `first_pipe_instance(true)` pada `\\.\pipe\beyondcraft-profile-<slug>` sebelum membuka SQLite/WebView2, meneruskan URL baru ke instance aktif pada Tauri main thread; mode `--incognito` menggunakan SQLite in-memory + direktori UDF temporer terisolasi.
+     - **Beyonder Shield & Native Tab Hibernation:** Integrasi crate Rust `adblock` (Brave) pada `WebResourceRequested` (network blocking) dan `NavigationCompleted` (cosmetic CSS hiding) dengan allowlist per-domain dan custom rules; native `ICoreWebView2_3::TrySuspend`/`Resume` otomatis & manual untuk menghemat RAM tab tidak aktif.
+     - **Chrome-Class Ecosystem:** Installer ekstensi Manifest V3 langsung dari Chrome Web Store URL/ID (parser binary CRX3 `Cr24` + zip-slip guard + validasi MV3 + diagnostik kompatibilitas WebView2 + `ICoreWebView2Profile7::AddBrowserExtension`) maupun folder unpacked, mesin Userscript aman (`GM_info`, `GM_addStyle`, `GM_getValue`/`Set`/`Delete`/`List` terautentikasi token sesi + origin-checked), Smart Omnibox (Google default + bangs `!yt`/`!gh`/`!w`/`!r` + Google Suggest opsional), importer bookmark Chrome/Edge JSON & Netscape HTML, serta 7 halaman internal (`beyondcraft://newtab`, `settings`, `extensions`, `performance`, `history`, `bookmarks`, `downloads`).
+  6. **Portable Release Packaging (`scripts/package-portable.ps1`):** Menghasilkan bundle portabel Windows x64 terstripping (`dist\stancraft.exe` 7.32 MB, `dist\beyondcraft.exe` 11.96 MB, `dist\WebView2Loader.dll` 0.15 MB) dengan embedded production UI (`custom-protocol`).
+- **Technical Implementation:**
+  - Rust `1.100.1-x86_64-pc-windows-gnu` + MinGW-w64 GCC 16.2 (`C:\laragon\bin\mingw64\bin`), Tauri `2.13.1`, `webview2-com 0.39.1`, `windows 0.62.2`, `adblock 0.13.11`, `rusqlite 0.32` (bundled WAL), `reqwest 0.12` (`native-tls` Windows SChannel), `sysinfo 0.33`, React `18.3.1`, TypeScript 5 strict, Tailwind CSS 3, Vite 6, Vitest 2.1.9.
+  - Seluruh 4 temuan Critical dan 9 temuan Important dari whole-branch Senior Code Review diselesaikan dengan alur TDD (RED -> GREEN) pada commit `720181a`, dilanjutkan perbaikan CSP `connect-src ipc.localhost` (`34db89b`) dan fitur `tauri/custom-protocol` (`2bae42c`) yang ditemukan lewat live Windows 11 smoke testing.
+- **Impact:**
+  - Ukuran total seluruh suite (Launcher + Browser + Loader DLL) hanya **19.43 MB** (jauh lebih ringkas dibanding Chrome/Edge/Firefox).
+  - Footprint host live pada Windows 11 terukur sangat ringan: **35.9 MB** WorkingSet untuk `stancraft.exe` dan **42.0 MB** WorkingSet untuk `beyondcraft.exe` (dengan 5 WebView2 surface aktif).
+  - Instalasi `Craft Anything v0.7.0` di `C:\CraftbyAlbert\Craft Anything\` terdeteksi otomatis oleh StanCraft dan terverifikasi 100% tidak berubah (SHA-256 `C722BB93E201354A88AE8486DDF26321FDD451E5F20F6D3C462C219035297DB3`).

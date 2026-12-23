@@ -3,3 +3,70 @@
 Catatan bug, root cause, dan resolusi teknis selama pengembangan dan verifikasi.
 
 ---
+
+
+## [P0 - CRITICAL] Build & Runtime Blockers Ditemukan & Diselesaikan
+
+### 1. Missing `dlltool.exe` & `ring` Build Friction pada Rust `x86_64-pc-windows-gnu`
+- **[PRIORITY]:** P0 (Blocker)
+- **Location:** `Cargo.toml`, `scripts/package-portable.ps1`
+- **Severity:** Critical
+- **Status:** RESOLVED
+- **Root Cause:** Toolchain Rust pada host menggunakan target `x86_64-pc-windows-gnu` tanpa MSVC, sementara `windows-sys` memerlukan `dlltool.exe` dan `reqwest` dengan `rustls-tls` memicu kompilasi C/asm `ring`.
+- **Solution:** Menggunakan `reqwest` fitur `native-tls` (Windows SChannel) dan otomatis menambahkan `C:\laragon\bin\mingw64\bin` (MinGW-w64 GCC 16.2 + `dlltool.exe`) ke `PATH` di `scripts/package-portable.ps1`.
+- **Target Deadline:** 2026-12-23 (Selesai)
+
+### 2. MinGW PE DLL Export Ordinal Overflow (`>65535`) pada Tauri Desktop Library
+- **[PRIORITY]:** P0 (Blocker)
+- **Location:** `apps/stancraft/src-tauri/Cargo.toml`, `apps/beyondcraft/src-tauri/Cargo.toml`
+- **Severity:** Critical
+- **Status:** RESOLVED (`7de0322`, `1b64750`)
+- **Root Cause:** `crate-type = ["staticlib", "cdylib", "rlib"]` memaksa MinGW `ld` mengekspor >141.000 simbol DLL yang melebihi batas 16-bit PE ordinal.
+- **Solution:** Mengubah `crate-type = ["rlib"]` untuk target desktop Windows.
+- **Target Deadline:** 2026-12-23 (Selesai)
+
+### 3. `adblock::Engine` Tidak `Send + Sync` pada Multi-Threaded Tauri State
+- **[PRIORITY]:** P1 (High)
+- **Location:** `Cargo.toml`, `apps/beyondcraft/src-tauri/src/adblock.rs`
+- **Severity:** High
+- **Status:** RESOLVED (`a080909`, `1b64750`)
+- **Root Cause:** Fitur default crate `adblock 0.13` mengaktifkan `single-thread` (`Rc`), sehingga gagal disimpan di `RwLock<ShieldEngine>` milik `Arc<BrowserState>`.
+- **Solution:** Menonaktifkan default features (`default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"]`) agar `Engine` bersifat `Send + Sync`.
+- **Target Deadline:** 2026-12-23 (Selesai)
+
+### 4. Path Traversal, JS Injection, Unauthenticated Bridge, & Omnibox Focus Loop (Temuan Code Review Critical #1-#4)
+- **[PRIORITY]:** P0 (Security & Core UX)
+- **Location:** `apps/beyondcraft/src-tauri/src/{commands.rs, omnibox.rs, extensions.rs, webview_com.rs, state.rs}`, `apps/beyondcraft/ui/src/surfaces/{ChromeTop.tsx, ChromeOverlay.tsx}`
+- **Severity:** Critical
+- **Status:** RESOLVED (`720181a`)
+- **Root Cause:**
+  1. `remove_extension` memakai `Path::starts_with` leksikal tanpa canonicalization (rentan `ext_id = ".."`).
+  2. `navigate_omnibox` menginterpolasi route `beyondcraft://` ke `wv.eval(...)` tanpa allowlist.
+  3. `WebMessageReceived` menerima pesan `shortcut` & `userscript_kv_*` dari halaman web manapun tanpa token autentikasi dan verifikasi `e.isTrusted`/origin.
+  4. `sync_window_layout` memanggil `ov_wv.set_focus()` saat `OverlayKind::Omnibox` terbuka sehingga mencuri fokus ketik dari `ChromeTop`.
+- **Solution:**
+  1. Menambahkan `safe_remove_extension_dir` dengan validasi single `Component::Normal` + canonicalized prefix guard.
+  2. Menambahkan `validate_internal_page` (allowlist 7 route internal), menghapus `wv.eval` sepenuhnya, dan menavigasi langsung ke URL origin aplikasi dengan `?win={wid}`.
+  3. Mengamankan key-bridge & userscript KV dengan per-session secret token di dalam IIFE tertutup, cek `e.isTrusted`, fungsi `validate_bridge_message`, dan verifikasi `url_matches_userscript` sebelum menulis SQLite KV.
+  4. Mempertahankan fokus ketik di `ChromeTop`, menghapus `<input autoFocus>` duplikat di `ChromeOverlay`, dan menambahkan handler `Escape`.
+- **Target Deadline:** 2026-12-23 (Selesai)
+
+### 5. Integrity, Concurrency, Incognito Isolation & Persistence Fixes (Temuan Code Review Important #5-#13)
+- **[PRIORITY]:** P1 (Important)
+- **Location:** `crates/stancraft-core/src/updater.rs`, `apps/stancraft/src-tauri/{build.rs, src/commands.rs}`, `apps/beyondcraft/src-tauri/{build.rs, src/{profiles.rs, state.rs, commands.rs, lib.rs, extensions.rs, webview_com.rs}}`, `apps/beyondcraft/ui/src/{surfaces/ChromeOverlay.tsx, pages/ExtensionsPage.tsx}`
+- **Severity:** High
+- **Status:** RESOLVED (`720181a`)
+- **Root Cause:** Penghapusan direktori app sebelum ekstraksi ZIP berhasil + `asset_name` belum disanitasi; `launch_external_installer` & `reveal_download_path` belum dibatasi; race Named Pipe sebelum `BrowserState::new()`; Incognito berbagi UDF `default`; `build.rs` diam saat `WebView2Loader.dll` gagal disalin; status enable/disable ekstensi tidak persisten; internal page kehilangan `?win=`; dan `switch_suite_storage` tidak menunggu proses keluar.
+- **Solution:** Staging swap atomik + `sanitize_asset_filename`; validasi canonical path `validate_installer_path` & `validate_download_reveal_path`; `bind_primary_instance_pipe` sebelum `BrowserState::new()` + dispatch `run_on_main_thread` + validasi URL pipe; direktori temp terisolasi + `Drop` cleanup & proteksi mutasi ekstensi untuk Incognito; fail-fast atomic staging di `build.rs`; persistensi `disabled_extensions` di SQLite + reload UI; `?win={window_id}` pada internal routes; serta exit-wait polling loop di `switch_suite_storage`.
+- **Target Deadline:** 2026-12-23 (Selesai)
+
+### 6. Production Tauri v2 WebView2 IPC Blocked by CSP & Missing `custom-protocol` Embedded UI (Ditemukan via Live Windows 11 Smoke Test)
+- **[PRIORITY]:** P0 (Production Release Blocker)
+- **Location:** `apps/stancraft/src-tauri/{tauri.conf.json, Cargo.toml}`, `apps/beyondcraft/src-tauri/{tauri.conf.json, Cargo.toml, src/commands.rs}`, `scripts/package-portable.ps1`
+- **Severity:** Critical
+- **Status:** RESOLVED (`34db89b`, `2bae42c`)
+- **Root Cause:**
+  1. Kebijakan CSP `default-src 'self'` di kedua `tauri.conf.json` belum mencantumkan `connect-src 'self' ipc: http://ipc.localhost https://ipc.localhost`, sehingga panggilan `invoke()` produksi pada `http://tauri.localhost` berpotensi diblokir WebView2.
+  2. `cargo build --release` tanpa fitur `tauri/custom-protocol` menyebabkan Tauri mengompilasi biner rilis dengan `cfg(dev)` aktif sehingga mencoba memuat `http://localhost:1420` / `http://localhost:1421` alih-alih aset UI tersemat (`http://tauri.localhost`).
+- **Solution:** Menambahkan `connect-src 'self' ipc: http://ipc.localhost https://ipc.localhost` pada kedua `tauri.conf.json`, mendeklarasikan `[features] custom-protocol = ["tauri/custom-protocol"]` di kedua `Cargo.toml`, menyelaraskan `cfg!(dev)` di `navigate_omnibox`, dan menjalankan `cargo build --release --features custom-protocol` di `scripts/package-portable.ps1`. Terverifikasi live via CDP (`http://tauri.localhost/`) dan pembuatan otomatis `.stancraft\registry.json`.
+- **Target Deadline:** 2026-12-23 (Selesai)
