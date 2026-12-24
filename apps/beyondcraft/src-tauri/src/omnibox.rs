@@ -232,17 +232,23 @@ pub fn classify_input(raw_input: &str, default_engine: &str) -> CoreResult<Omnib
 
 pub async fn fetch_search_suggestions(engine: &str, query: &str) -> Vec<String> {
     let trimmed = query.trim();
-    if trimmed.is_empty() || trimmed.len() > 200 {
+    if trimmed.chars().count() < 2 || trimmed.len() > 200 {
         return Vec::new();
     }
     let url = build_suggest_endpoint(engine, trimmed);
     let Ok(client) = reqwest::Client::builder()
         .timeout(std::time::Duration::from_millis(1200))
+        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36")
         .build()
     else {
         return Vec::new();
     };
-    let Ok(resp) = client.get(&url).send().await else {
+    let Ok(resp) = client
+        .get(&url)
+        .header("Accept", "application/json, text/plain, */*")
+        .send()
+        .await
+    else {
         return Vec::new();
     };
     let Ok(json) = resp.json::<serde_json::Value>().await else {

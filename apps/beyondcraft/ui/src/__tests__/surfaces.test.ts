@@ -261,9 +261,9 @@ describe("BeyondCraft Svelte 5 Adaptive Surfaces", () => {
     expect(screen.getByPlaceholderText("Find in page...")).toBeInTheDocument();
   });
 
-  it("ChromeTop keeps typed omnibox text intact and Escape dismisses omnibox overlay", async () => {
+  it("ChromeTop renders inline omnibox suggestions without wiping text on snapshot updates and supports Escape", async () => {
     const api = makeMockApi();
-    render(ChromeTop, {
+    const { rerender } = render(ChromeTop, {
       props: { snapshot: makeSnapshot(), bookmarks: [], api },
     });
     const input = screen.getByLabelText("Address bar") as HTMLInputElement;
@@ -271,6 +271,15 @@ describe("BeyondCraft Svelte 5 Adaptive Surfaces", () => {
     await fireEvent.input(input, { target: { value: "rust lang" } });
     expect(input.value).toBe("rust lang");
     expect(api.setOverlay).toHaveBeenCalledWith("win-1", "omnibox", "rust lang");
+    expect(screen.getByRole("listbox", { name: "Omnibox suggestions" })).toBeInTheDocument();
+
+    // Even if a background snapshot update arrives while typing, omnibox text MUST stay intact
+    await rerender({
+      snapshot: makeSnapshot({ overlay: "omnibox", omnibox_query: "rust lang" }),
+      bookmarks: [],
+      api,
+    });
+    expect(input.value).toBe("rust lang");
 
     await fireEvent.keyDown(input, { key: "Escape" });
     expect(api.setOverlay).toHaveBeenCalledWith("win-1", "none", "");

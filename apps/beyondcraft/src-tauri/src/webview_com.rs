@@ -102,7 +102,10 @@ pub struct WebViewEnvSpec {
     pub data_directory: PathBuf,
     pub browser_extensions_enabled: bool,
     pub additional_browser_args: String,
-    pub user_agent: String,
+    /// Optional explicit User-Agent override. `None` uses the authentic native WebView2
+    /// Chromium User-Agent so `User-Agent`, `Sec-CH-UA` Client Hints, and TLS JA4 match 100%
+    /// (preventing outdated-UA bot heuristics such as Google `/sorry/index` reCAPTCHA).
+    pub user_agent: Option<String>,
     pub incognito: bool,
 }
 
@@ -140,7 +143,7 @@ pub fn build_canonical_env_spec_for_profile(
         data_directory: profile_dir.join("webview2"),
         browser_extensions_enabled: true,
         additional_browser_args,
-        user_agent: CLEAN_CHROMIUM_USER_AGENT.to_string(),
+        user_agent: None,
         incognito,
     }
 }
@@ -151,10 +154,13 @@ pub fn configure_webview_builder<R: Runtime>(
     builder: WebviewBuilder<R>,
     spec: &WebViewEnvSpec,
 ) -> WebviewBuilder<R> {
-    let builder = builder
+    let mut builder = builder
         .data_directory(spec.data_directory.clone())
-        .user_agent(&spec.user_agent)
         .incognito(spec.incognito);
+
+    if let Some(ua) = spec.user_agent.as_deref() {
+        builder = builder.user_agent(ua);
+    }
 
     #[cfg(windows)]
     let builder = builder
@@ -1568,8 +1574,8 @@ mod tests {
         assert_eq!(tab_spec, win2_spec);
         assert!(top_spec.browser_extensions_enabled);
         assert_eq!(top_spec.data_directory, profile_dir.join("webview2"));
-        assert!(top_spec.user_agent.contains("Chrome/"));
-        assert!(!top_spec.user_agent.contains("Edg/"));
+        // Native WebView2 User-Agent matches Sec-CH-UA and TLS JA4 (avoids Google /sorry bot mismatch)
+        assert!(top_spec.user_agent.is_none());
         // Default TurboLite profile: 100% Chrome V8 JIT + GPU speed, single-renderer reuse, zero bloat
         assert!(top_spec.additional_browser_args.contains("--process-per-site"));
         assert!(top_spec.additional_browser_args.contains("--renderer-process-limit=1"));

@@ -10,6 +10,7 @@ pub const TOP_BAR_ZEN: f64 = 42.0;
 pub const SIDEBAR_VERTICAL_WIDTH: f64 = 240.0;
 pub const SIDEBAR_DRAWER_WIDTH: f64 = 320.0;
 pub const SPLIT_DIVIDER_PX: f64 = 4.0;
+pub const OMNIBOX_DROPDOWN_HEIGHT: f64 = 244.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -49,6 +50,8 @@ pub struct WindowLayoutConfig {
     pub split_active: bool,
     pub split_ratio: f64,
     pub overlay_open: bool,
+    #[serde(default)]
+    pub omnibox_dropdown_open: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -64,7 +67,7 @@ pub fn compute_window_layout(cfg: &WindowLayoutConfig) -> ComputedLayout {
     let w = cfg.window_width.max(320.0);
     let h = cfg.window_height.max(240.0);
 
-    let top_h = match cfg.mode {
+    let base_top_h = match cfg.mode {
         LayoutMode::Horizontal => {
             if cfg.show_bookmarks_bar {
                 TOP_BAR_HORIZONTAL_WITH_BM
@@ -80,6 +83,14 @@ pub fn compute_window_layout(cfg: &WindowLayoutConfig) -> ComputedLayout {
             }
         }
         LayoutMode::Zen => TOP_BAR_ZEN,
+    };
+
+    // Inline omnibox dropdown expands the top bar cleanly without spawning a focus-stealing
+    // overlay webview or blacking out the active webpage underneath.
+    let top_h = if cfg.omnibox_dropdown_open && !cfg.overlay_open {
+        (base_top_h + OMNIBOX_DROPDOWN_HEIGHT).min((h - 120.0).max(base_top_h))
+    } else {
+        base_top_h
     };
 
     let top_bar = LayoutRect {
@@ -179,10 +190,30 @@ mod tests {
             split_active: false,
             split_ratio: 0.5,
             overlay_open: false,
+            omnibox_dropdown_open: false,
         });
         assert!(horiz.sidebar.is_none());
         assert_eq!(horiz.primary_content.y, horiz.top_bar.height);
         assert_eq!(horiz.top_bar.height + horiz.primary_content.height, 800.0);
+
+        let omnibox_inline = compute_window_layout(&WindowLayoutConfig {
+            window_width: 1280.0,
+            window_height: 800.0,
+            mode: LayoutMode::Horizontal,
+            show_bookmarks_bar: true,
+            drawer: SidebarDrawer::None,
+            split_active: false,
+            split_ratio: 0.5,
+            overlay_open: false,
+            omnibox_dropdown_open: true,
+        });
+        assert!(omnibox_inline.overlay.is_none());
+        assert_eq!(
+            omnibox_inline.top_bar.height,
+            TOP_BAR_HORIZONTAL_WITH_BM + OMNIBOX_DROPDOWN_HEIGHT
+        );
+        assert_eq!(omnibox_inline.primary_content.y, omnibox_inline.top_bar.height);
+        assert!(omnibox_inline.primary_content.height > 400.0);
 
         let vert_split = compute_window_layout(&WindowLayoutConfig {
             window_width: 1280.0,
@@ -193,6 +224,7 @@ mod tests {
             split_active: true,
             split_ratio: 0.5,
             overlay_open: true,
+            omnibox_dropdown_open: false,
         });
         let sb = vert_split.sidebar.expect("vertical sidebar");
         let right = vert_split.secondary_content.expect("split right");

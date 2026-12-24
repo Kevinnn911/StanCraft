@@ -206,3 +206,13 @@ Log implementasi resmi proyek **StanCraft Suite Launcher** dan **BeyondCraft Bro
     - `before = 0` -> Win32 Mouse Wheel: **`afterWheel = 266.4 px` (`ok=True`)** -> Win32 Keyboard `PageDown` tanpa klik: **`afterPageDown = 909.6 px` (`ok=True`)** -> Command Palette Open & Dismiss + Wheel: **`afterOverlayDismiss = 1109.6 px` (`ok=True`)**; exit bersih (`exited=True, exitCode=0`).
   - **Live Svelte 5 RAM (`dist\beyondcraft.exe` 11.24 MB, Task Manager `WorkingSetPrivate`):** Idle **27.6 MB** (7p), 1 Tab `google.com` **49.5 MB** (7p), 5 Tab Campuran **45.6 MB** (7p), 10 Tab Aktif Penuh **57.1 MB** (7p).
   - **Integritas:** `dist\stancraft.exe` (6.28 MB, `STANCRAFT_ALIVE=True`) dan `C:\CraftbyAlbert\Craft Anything\craft-anything.exe` (SHA-256 `C722BB93E201354A88AE8486DDF26321FDD451E5F20F6D3C462C219035297DB3`, `untouched=True`).
+
+
+## [DONE] BeyondCraft v2.1 — Fix Inline Omnibox Dropdown (Zero Focus Loss, Zero Black Screen) & Native Chromium 159 UA
+
+- **Status:** `[DONE]` — Terverifikasi penuh (**73/73 automated tests**, Clippy/svelte-check/ESLint 0 warning, `dist\beyondcraft.exe` 11.24 MB SHA-256 `2970f153ccee029de8b242f90a0d78614bb0afb09d60a3083794968ba7c06a25`, serta uji live CDP ketik `"bagaimana"` karakter demi karakter lulus `OMNIBOX_LIVE_VERIFIED=True`)
+- **Feature:**
+  1. **Inline Omnibox Dropdown di `ChromeTop.svelte` (`layout.rs`, `state.rs`, `ChromeTop.svelte`):** Menghentikan pembuatan WebView2 `{wid}-overlay` saat mengetik di address bar (`OverlayKind::Omnibox` kini memperluas tinggi `top_bar` secara kompak `+244px` sementara tab aktif tetap tampil utuh di bawahnya). Menghilangkan 100% focus theft dari `wry` (`MoveFocus` default pada child baru), teks tidak pernah terhapus saat `snapshot` diperbarui, dan navigasi `ArrowDown`/`ArrowUp`/`Enter`/`Escape` berjalan langsung dari input address bar.
+  2. **Native Chromium 159 User-Agent + Debounce Saran (`webview_com.rs`, `omnibox.rs`, `ChromeTop.svelte`):** Menghapus override `CLEAN_CHROMIUM_USER_AGENT` (`Chrome/134.0.0.0`) yang bentrok 25 versi dengan runtime WebView2 Chromium 159 (`Sec-CH-UA` + TLS JA4) serta menambahkan debounce 160ms & ambang minimal 2 karakter pada permintaan saran jarak jauh untuk mencegah pemicuan reCAPTCHA `/sorry/index` Google.
+- **Impact (Verified Live on `dist\beyondcraft.exe`):**
+  - `overlayCount=0`, `activeAria=Address bar`, `val=bagaimana`, `inlineListbox=True`, `topHeight=351 -> Esc -> 107`, `nativeUa159=True`, `exitCode=0`.

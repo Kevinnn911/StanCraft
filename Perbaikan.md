@@ -149,3 +149,17 @@ Catatan bug, root cause, dan resolusi teknis selama pengembangan dan verifikasi.
   2. Menerapkan layout tab dua-fase strict (Pass 1 menyembunyikan seluruh tab tidak aktif terlebih dahulu; Pass 2 memosisikan, mengubah ukuran, dan menampilkan tab aktif/split).
   3. Menambahkan `focus_active_tab()` pada `activate_tab`, `open_tab`, `close_tab`, `navigate_omnibox`, `toggle_split_view`, `switch_workspace`, serta `set_overlay` ketika menutup Command Palette / Find / Shield / Performance / Profiles / Extensions (sambil mengecualikan Omnibox agar pengetikan/Backspace di address bar tidak pernah kehilangan fokus).
 - **Target Deadline:** 2026-12-24 (Selesai)
+
+
+## 12. [HIGH] Mengetik di Address Bar Mencuri Fokus, Menghapus Teks, Layar Hitam Penuh & Memicu reCAPTCHA Google — RESOLVED
+
+- **Location:** `apps/beyondcraft/ui/src/surfaces/ChromeTop.svelte`, `apps/beyondcraft/src-tauri/src/layout.rs`, `apps/beyondcraft/src-tauri/src/state.rs`, `apps/beyondcraft/src-tauri/src/webview_com.rs`, `apps/beyondcraft/src-tauri/src/omnibox.rs`
+- **Severity:** High (Mengganggu langsung alur pencarian utama di address bar)
+- **Status:** RESOLVED & VERIFIED LIVE (`OMNIBOX_LIVE_VERIFIED=True`: `overlayCount=0`, `activeAria=Address bar`, `val=bagaimana`, `inlineListbox=True`, `nativeUa159=True`, `Esc -> topHeight=107`)
+- **Root Cause:**
+  1. Saat mengetik huruf pertama di address bar, `set_overlay("omnibox")` membuat WebView2 baru `{wid}-overlay` melalui `window.add_child(...)` yang di `wry-0.58.2` secara default `focused = true` (`MoveFocus`), langsung mencuri fokus dari `{wid}-top`, memicu `onblur` -> `editing = false` -> `$effect` menimpa `omniboxText` menjadi kosong, sekaligus menyembunyikan seluruh halaman aktif di bawah overlay layar hitam.
+  2. `webview_com.rs` mengirim User-Agent statis lama `Chrome/134.0.0.0` padahal engine WebView2 + `Sec-CH-UA` + TLS JA4 adalah Chromium `159`, ditambah `getOmniboxSuggestions` menembak endpoint suggest tanpa debounce tiap 1 ketikan huruf.
+- **Solution:**
+  1. Memindahkan dropdown saran omnibox langsung ke dalam `ChromeTop.svelte` (ekspansi kompak `top_bar` `+244px` via `layout.rs` dengan `overlay = None` sehingga halaman web tetap terlihat dan fokus input tidak pernah berpindah), menambahkan penjaga `lastSyncedTabKey` + `prevSnapshotOverlay` agar teks tidak pernah terhapus, serta navigasi keyboard `ArrowUp`/`ArrowDown`/`Enter`/`Escape` langsung dari input.
+  2. Memakai User-Agent native Chromium 159 (`user_agent: None`) dan debounce 160ms + minimal 2 karakter untuk remote suggest.
+- **Target Deadline:** 2026-12-24 (Selesai)
