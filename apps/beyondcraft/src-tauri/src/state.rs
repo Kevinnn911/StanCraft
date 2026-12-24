@@ -10,9 +10,9 @@ use crate::layout::{compute_window_layout, LayoutMode, SidebarDrawer, WindowLayo
 use crate::storage::{BrowserDb, SavedTabRecord, UserscriptRecord, WorkspaceRecord};
 use crate::webview_com::{
     apply_lean_webview_settings, attach_tab_com_hooks, build_canonical_env_spec_for_profile,
-    capture_tab_scroll_y, configure_webview_builder, raise_overlay_webview, resume_tab_webview,
-    set_memory_usage_target_level, set_muted_for_webview, set_webview_visible,
-    set_zoom_for_webview, MemoryProfile, WebViewEnvSpec,
+    capture_tab_scroll_y, configure_webview_builder, focus_webview, raise_overlay_webview,
+    resume_tab_webview, set_memory_usage_target_level, set_muted_for_webview,
+    set_webview_visible, set_zoom_for_webview, MemoryProfile, WebViewEnvSpec,
 };
 use serde::{Deserialize, Serialize};
 use stancraft_core::config::{load_config, SuiteConfig};
@@ -689,28 +689,40 @@ impl BrowserState {
             let _ = side_wv.close();
         }
 
-        // 3. Tabs (active & split stay NORMAL; background tabs immediately switch to LOW memory target)
+        // 3. Tabs: strict two-pass hide-then-show so inactive Win32 child HWNDs are
+        // hidden via ShowWindow(SW_HIDE) before the active/split tab is shown, preventing
+        // newer background tab HWNDs from intercepting WM_MOUSEWHEEL over earlier tabs.
         let overlay_open = computed.overlay.is_some();
         for tid in &tab_order {
-            if let Some(tab_wv) = app.get_webview(tid) {
-                if !overlay_open && active_tab.as_deref() == Some(tid.as_str()) {
+            let is_primary = !overlay_open && active_tab.as_deref() == Some(tid.as_str());
+            let is_secondary = !overlay_open
+                && split_tab.as_deref() == Some(tid.as_str())
+                && computed.secondary_content.is_some();
+            if !is_primary && !is_secondary {
+                if let Some(tab_wv) = app.get_webview(tid) {
+                    set_webview_visible(&tab_wv, false);
+                    set_memory_usage_target_level(&tab_wv, true);
+                }
+            }
+        }
+        if !overlay_open {
+            if let Some(tid) = active_tab.as_deref() {
+                if let Some(tab_wv) = app.get_webview(tid) {
                     let r = computed.primary_content;
                     let _ = tab_wv.set_position(LogicalPosition::new(r.x, r.y));
                     let _ = tab_wv.set_size(LogicalSize::new(r.width, r.height));
                     set_memory_usage_target_level(&tab_wv, false);
                     set_webview_visible(&tab_wv, true);
-                } else if !overlay_open
-                    && split_tab.as_deref() == Some(tid.as_str())
-                    && computed.secondary_content.is_some()
-                {
-                    let r = computed.secondary_content.expect("split rect");
-                    let _ = tab_wv.set_position(LogicalPosition::new(r.x, r.y));
-                    let _ = tab_wv.set_size(LogicalSize::new(r.width, r.height));
-                    set_memory_usage_target_level(&tab_wv, false);
-                    set_webview_visible(&tab_wv, true);
-                } else {
-                    set_webview_visible(&tab_wv, false);
-                    set_memory_usage_target_level(&tab_wv, true);
+                }
+            }
+            if let (Some(tid), Some(r)) = (split_tab.as_deref(), computed.secondary_content) {
+                if active_tab.as_deref() != Some(tid) {
+                    if let Some(tab_wv) = app.get_webview(tid) {
+                        let _ = tab_wv.set_position(LogicalPosition::new(r.x, r.y));
+                        let _ = tab_wv.set_size(LogicalSize::new(r.width, r.height));
+                        set_memory_usage_target_level(&tab_wv, false);
+                        set_webview_visible(&tab_wv, true);
+                    }
                 }
             }
         }
@@ -1207,6 +1219,9 @@ impl BrowserState {
         }
 
         self.sync_window_layout(app, window_id);
+        if activate {
+            self.focus_active_tab(app, window_id);
+        }
         self.emit_window_state(app, window_id);
         self.schedule_background_tab_discard(app.clone(), window_id.to_string());
         self.schedule_ram_governor_pass(app.clone(), window_id.to_string(), 350);
@@ -1349,6 +1364,27 @@ impl BrowserState {
         true
     }
 
+    /// Transfers WebView2 input focus back to the active tab when no overlay is open,
+    /// ensuring mouse wheel and keyboard scrolling work immediately after switching tabs
+    /// or dismissing transient overlays.
+    pub fn focus_active_tab(&self, app: &AppHandle, window_id: &str) {
+        let target_tid = {
+            let wins = self.windows.lock().expect("windows");
+            wins.get(window_id).and_then(|w| {
+                if w.overlay == OverlayKind::None {
+                    w.active_tab_id.clone()
+                } else {
+                    None
+                }
+            })
+        };
+        if let Some(tid) = target_tid {
+            if let Some(tab_wv) = app.get_webview(&tid) {
+                focus_webview(&tab_wv);
+            }
+        }
+    }
+
     pub fn activate_tab(self: &Arc<Self>, app: &AppHandle, window_id: &str, tab_id: &str) {
         let mut was_hibernated = false;
         if let Ok(mut tabs) = self.tabs.lock() {
@@ -1371,6 +1407,7 @@ impl BrowserState {
         }
 
         self.sync_window_layout(app, window_id);
+        self.focus_active_tab(app, window_id);
         self.emit_window_state(app, window_id);
         self.schedule_background_tab_discard(app.clone(), window_id.to_string());
         self.schedule_ram_governor_pass(app.clone(), window_id.to_string(), 350);
@@ -1436,6 +1473,7 @@ impl BrowserState {
                 let _ = self.ensure_tab_webview(app, window_id, &next_tid);
             }
             self.sync_window_layout(app, window_id);
+            self.focus_active_tab(app, window_id);
             self.emit_window_state(app, window_id);
             let st_bg = Arc::clone(self);
             tauri::async_runtime::spawn(async move {
@@ -1598,6 +1636,22 @@ pub fn select_next_tab_after_close(
         .map(|(_, tid)| (*tid).clone())
 }
 
+/// Determines whether dismissing an overlay should programmatically restore keyboard
+/// and wheel focus to the active tab webview. Omnibox dismissals are excluded so clearing
+/// the address bar with Backspace never steals focus away from the omnibox input.
+pub fn should_focus_active_tab_after_overlay(prev: &OverlayKind, next: &OverlayKind) -> bool {
+    *next == OverlayKind::None
+        && matches!(
+            prev,
+            OverlayKind::CommandPalette
+                | OverlayKind::Find
+                | OverlayKind::Shield
+                | OverlayKind::Performance
+                | OverlayKind::Profiles
+                | OverlayKind::Extensions
+        )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1734,5 +1788,41 @@ mod tests {
             incog.default_search_engine.read().expect("eng").as_str(),
             "duckduckgo"
         );
+    }
+
+    #[test]
+    fn overlay_dismissal_restores_tab_focus_without_stealing_omnibox_typing() {
+        assert!(should_focus_active_tab_after_overlay(
+            &OverlayKind::CommandPalette,
+            &OverlayKind::None
+        ));
+        assert!(should_focus_active_tab_after_overlay(
+            &OverlayKind::Find,
+            &OverlayKind::None
+        ));
+        assert!(should_focus_active_tab_after_overlay(
+            &OverlayKind::Shield,
+            &OverlayKind::None
+        ));
+        assert!(should_focus_active_tab_after_overlay(
+            &OverlayKind::Performance,
+            &OverlayKind::None
+        ));
+        assert!(should_focus_active_tab_after_overlay(
+            &OverlayKind::Profiles,
+            &OverlayKind::None
+        ));
+        assert!(should_focus_active_tab_after_overlay(
+            &OverlayKind::Extensions,
+            &OverlayKind::None
+        ));
+        assert!(!should_focus_active_tab_after_overlay(
+            &OverlayKind::Omnibox,
+            &OverlayKind::None
+        ));
+        assert!(!should_focus_active_tab_after_overlay(
+            &OverlayKind::None,
+            &OverlayKind::CommandPalette
+        ));
     }
 }

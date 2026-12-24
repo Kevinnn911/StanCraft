@@ -18,7 +18,9 @@ use crate::omnibox::{
     search_engine_display_name, validate_internal_page, OmniboxAction, OmniboxSuggestion,
 };
 use crate::profiles::{create_profile, list_profiles, validate_profile_slug, ProfileInfo};
-use crate::state::{BrowserState, BrowserWindowSnapshot, OverlayKind};
+use crate::state::{
+    should_focus_active_tab_after_overlay, BrowserState, BrowserWindowSnapshot, OverlayKind,
+};
 use crate::storage::{Bookmark, DownloadRecord, HistoryEntry, UserscriptRecord, WorkspaceRecord};
 use crate::webview_com::{
     add_profile_extension_to_webview, find_in_tab_webview, navigate_back_webview,
@@ -178,6 +180,7 @@ pub async fn navigate_omnibox(
             }
         }
         state.sync_window_layout(&app, &wid);
+        state.focus_active_tab(&app, &wid);
         state.emit_window_state(&app, &wid);
         let st_bg = Arc::clone(&state);
         tauri::async_runtime::spawn(async move {
@@ -487,9 +490,11 @@ pub async fn set_overlay(
 ) -> Result<(), String> {
     let wid = resolve_window_id(&state, window_id)?;
     let mut overlay_changed = false;
+    let mut should_refocus_tab = false;
     if let Ok(mut wins) = state.windows.lock() {
         if let Some(w) = wins.get_mut(&wid) {
             overlay_changed = w.overlay != overlay;
+            should_refocus_tab = should_focus_active_tab_after_overlay(&w.overlay, &overlay);
             w.overlay = overlay;
             if let Some(q) = omnibox_query {
                 w.omnibox_query = q;
@@ -498,6 +503,9 @@ pub async fn set_overlay(
     }
     if overlay_changed {
         state.sync_window_layout(&app, &wid);
+        if should_refocus_tab {
+            state.focus_active_tab(&app, &wid);
+        }
     }
     state.emit_window_state(&app, &wid);
     Ok(())
@@ -557,6 +565,7 @@ pub async fn toggle_split_view(
     }
 
     state.sync_window_layout(&app, &wid);
+    state.focus_active_tab(&app, &wid);
     state.emit_window_state(&app, &wid);
     Ok(())
 }
@@ -596,6 +605,7 @@ pub async fn switch_workspace(
     if let Some(tid) = first_tab {
         let _ = state.ensure_tab_webview(&app, &wid, &tid);
         state.sync_window_layout(&app, &wid);
+        state.focus_active_tab(&app, &wid);
         state.emit_window_state(&app, &wid);
     } else {
         let _ = state.open_tab(&app, &wid, "beyondcraft://newtab", Some(workspace_id), true)?;

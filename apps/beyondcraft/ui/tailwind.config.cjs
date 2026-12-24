@@ -7,7 +7,7 @@ module.exports = {
   presets: [stancraftPreset],
   content: [
     "./index.html",
-    "./src/**/*.{ts,tsx}",
-    "../../../packages/stancraft-ui/src/**/*.{ts,tsx}",
+    "./src/**/*.{ts,svelte}",
+    "../../../packages/stancraft-ui/src/**/*.{ts,svelte}",
   ],
 };

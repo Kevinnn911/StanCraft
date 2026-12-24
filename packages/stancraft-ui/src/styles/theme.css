@@ -89,6 +89,25 @@ textarea,
   display: none;
 }
 
+.sc-tab-active {
+  box-shadow:
+    0 1px 2px color-mix(in srgb, #000000 35%, transparent),
+    inset 0 1px 0 color-mix(in srgb, var(--sc-fg) 10%, transparent);
+}
+
+.sc-card-lift {
+  transition:
+    transform 140ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 140ms ease,
+    background-color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.sc-card-lift:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 14px color-mix(in srgb, #000000 22%, transparent);
+}
+
 @keyframes sc-progress-slide {
   0% {
     transform: translateX(-100%) scaleX(0.35);
@@ -109,6 +128,11 @@ textarea,
 @media (prefers-reduced-motion: reduce) {
   .sc-loading-bar {
     animation: none;
+    transform: none;
+  }
+  .sc-card-lift,
+  .sc-card-lift:hover {
+    transition: none;
     transform: none;
   }
 }

@@ -134,3 +134,18 @@ Catatan bug, root cause, dan resolusi teknis selama pengembangan dan verifikasi.
 - **Solution:** Memakai `fetch_search_suggestions(&engine, ...)` + `build_search_url(&engine, ...)` + `search_engine_display_name(&engine)` + pewarisan read-only di Incognito + broadcast settings ke semua jendela; menambahkan event `beyondcraft://bookmarks-updated` & `beyondcraft://focus-omnibox`, guard `overlay_changed` di `set_overlay`, navigasi keyboard Command Palette, `TOP_BAR_ZEN = 42.0`, `.sc-no-scrollbar`, `internal_page_title`, tombol Library Drawer, serta menyederhanakan UI ke 1 mode default optimal tanpa clutter.
 - **Verified Live (Windows 11 + CDP):** 72/72 test lulus, `[CDP-DDG]` memverifikasi `navUrl="https://duckduckgo.com/?q=rust+browser"` & placeholder `"Search DuckDuckGo..."`, `[CDP-BOOKMARK+LAYOUT]` memverifikasi `bmVisible=true` & `layoutsOk=true`, Idle **19.8 MB**, Google **27.1 MB**, GitHub **67.0 MB**, 10 Tab Live **126.2 MB**, `ExitCode=0`.
 - **Target Deadline:** 2026-12-24 (Selesai)
+
+
+## 11. [HIGH] Tab 1 Tidak Bisa Di-Scroll Setelah Pindah Tab (`Tab 1 -> Tab 2 -> Tab 1`) — RESOLVED
+
+- **Location:** `apps/beyondcraft/src-tauri/src/webview_com.rs` (`set_webview_visible`, `suspend_tab_webview`, `resume_tab_webview`), `apps/beyondcraft/src-tauri/src/state.rs` (`sync_window_layout`, `activate_tab`, `open_tab_with_meta`, `close_tab`), `apps/beyondcraft/src-tauri/src/commands.rs` (`set_overlay`, `navigate_omnibox`, `toggle_split_view`, `switch_workspace`)
+- **Severity:** High (Regresi UX inti browsing multi-tab)
+- **Status:** RESOLVED & VERIFIED LIVE (Win32 `MOUSEEVENTF_WHEEL` + `PageDown` + Overlay dismiss -> `scrollY: 0 -> 266.4 -> 909.6 -> 1109.6 px`, semua `ok=True`)
+- **Root Cause:**
+  1. `set_webview_visible(webview, false)` sebelumnya hanya memanggil COM `ICoreWebView2Controller::SetIsVisible(false)` tanpa memanggil Tauri/WRY `webview.hide()` (`ShowWindow(child_hwnd, SW_HIDE)`). Akibatnya, saat Tab 2 dibuat setelah Tab 1 lalu pengguna kembali ke Tab 1, Win32 wrapper child HWND milik Tab 2 tetap berstatus `WS_VISIBLE` tepat di atas area viewport Tab 1 dan "mencuri" seluruh event `WM_MOUSEWHEEL` dan pointer hit-test.
+  2. Mengklik Tab 1 pada permukaan `{wid}-top` membiarkan fokus keyboard/wheel tertahan di top bar karena `activate_tab()` dan penutupan overlay tidak pernah memanggil `webview.set_focus()` (`ICoreWebView2Controller::MoveFocus(PROGRAMMATIC)`).
+- **Solution:**
+  1. Mengalihkan `set_webview_visible`, `suspend_tab_webview`, dan `resume_tab_webview` ke `webview.show()` / `webview.hide()` (yang mengeksekusi atomik `ShowWindow(SW_SHOW/SW_HIDE)` dan `SetIsVisible`).
+  2. Menerapkan layout tab dua-fase strict (Pass 1 menyembunyikan seluruh tab tidak aktif terlebih dahulu; Pass 2 memosisikan, mengubah ukuran, dan menampilkan tab aktif/split).
+  3. Menambahkan `focus_active_tab()` pada `activate_tab`, `open_tab`, `close_tab`, `navigate_omnibox`, `toggle_split_view`, `switch_workspace`, serta `set_overlay` ketika menutup Command Palette / Find / Shield / Performance / Profiles / Extensions (sambil mengecualikan Omnibox agar pengetikan/Backspace di address bar tidak pernah kehilangan fokus).
+- **Target Deadline:** 2026-12-24 (Selesai)

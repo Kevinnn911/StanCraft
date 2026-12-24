@@ -5,15 +5,14 @@
   "type": "module",
   "scripts": {
     "dev": "vite --port 1420 --strictPort",
-    "build": "tsc --noEmit && vite build",
-    "typecheck": "tsc --noEmit",
+    "build": "svelte-check --tsconfig ./tsconfig.json --threshold error && vite build",
+    "typecheck": "svelte-check --tsconfig ./tsconfig.json --threshold error",
     "test": "vitest run"
   },
   "dependencies": {
+    "@lucide/svelte": "^1.96.0",
     "@stancraft/ui": "*",
     "@tauri-apps/api": "^2.2.0",
-    "lucide-react": "^0.469.0",
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1"
+    "svelte": "^5.63.0"
   }
 }

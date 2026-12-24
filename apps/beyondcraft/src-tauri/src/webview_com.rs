@@ -287,14 +287,27 @@ fn resource_context_to_str(
 
 #[cfg(windows)]
 pub fn set_webview_visible(webview: &Webview, visible: bool) {
-    let _ = webview.with_webview(move |platform_wv| unsafe {
-        let controller = platform_wv.controller();
-        let _ = controller.SetIsVisible(visible);
-    });
+    // Use Tauri/WRY's native show()/hide(), which atomically calls BOTH Win32
+    // ShowWindow(child_hwnd, SW_SHOW / SW_HIDE) and ICoreWebView2Controller::SetIsVisible.
+    // Using raw SetIsVisible(false) alone leaves inactive tab HWNDs WS_VISIBLE on top of
+    // earlier tabs, stealing WM_MOUSEWHEEL and pointer hit-testing on tab switches.
+    if visible {
+        let _ = webview.show();
+    } else {
+        let _ = webview.hide();
+    }
 }
 
 #[cfg(not(windows))]
 pub fn set_webview_visible(_webview: &Webview, _visible: bool) {}
+
+#[cfg(windows)]
+pub fn focus_webview(webview: &Webview) {
+    let _ = webview.set_focus();
+}
+
+#[cfg(not(windows))]
+pub fn focus_webview(_webview: &Webview) {}
 
 /// Overlay visibility is coordinated by yielding active tab webviews in `sync_window_layout`,
 /// so we intentionally avoid mutating the top-level OS window z-order via `ParentWindow`.
@@ -365,9 +378,9 @@ pub fn suspend_tab_webview(webview: &Webview) {
     use webview2_com::TrySuspendCompletedHandler;
     use windows::core::Interface;
 
+    let _ = webview.hide();
     let _ = webview.with_webview(|platform_wv| unsafe {
         let controller = platform_wv.controller();
-        let _ = controller.SetIsVisible(false);
         if let Ok(core) = controller.CoreWebView2() {
             if let Ok(core19) = core.cast::<ICoreWebView2_19>() {
                 let _ = core19.SetMemoryUsageTargetLevel(COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW);
@@ -406,8 +419,8 @@ pub fn resume_tab_webview(webview: &Webview, keep_low_memory: bool) {
                 let _ = core19.SetMemoryUsageTargetLevel(level);
             }
         }
-        let _ = controller.SetIsVisible(true);
     });
+    let _ = webview.show();
 }
 
 #[cfg(not(windows))]

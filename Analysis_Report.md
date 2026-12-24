@@ -188,3 +188,21 @@ Log implementasi resmi proyek **StanCraft Suite Launcher** dan **BeyondCraft Bro
   - **1 Tab (`youtube.com`):** **159.6 MB** (7 proses)
   - **Live CDP Proof:** Switch ke `duckduckgo` -> `navUrl="https://duckduckgo.com/?q=rust+browser"`, `allDdg=true`, `placeholder="Search DuckDuckGo or enter URL (!yt, !gh, !ddg)"`; `add_bookmark` -> `bmVisible=true` live di Bookmarks Bar; `zen -> vertical -> horizontal` -> `layoutsOk=true, ExitCode=0`.
   - `C:\CraftbyAlbert\Craft Anything\craft-anything.exe` tetap 100% utuh (SHA-256 `C722BB93E201354A88AE8486DDF26321FDD451E5F20F6D3C462C219035297DB3`).
+
+
+
+## [DONE] BeyondCraft & StanCraft v2.0 — Migrasi Penuh Frontend ke Svelte 5 (Runes) & Fix Bug Scroll Pindah Tab (`Tab 1 -> Tab 2 -> Tab 1`)
+
+- **Status:** `[DONE]` — Terverifikasi penuh (**73/73 automated tests**: 55 Rust + 18 Vitest Svelte 5, `cargo clippy --workspace --all-targets -- -D warnings` 0 peringatan, `svelte-check` 0 error & 0 warning di seluruh 3 workspace, `eslint --max-warnings 0` 0 peringatan, rilis portabel `dist\` diperbarui bersih, serta verifikasi live Windows 11 untuk scroll `Tab 1 -> Tab 2 -> Tab 1`, fokus keyboard, dismiss overlay, dan RAM lulus 100%)
+- **Feature:**
+  1. **Perbaikan Akar Masalah Bug Scroll Pindah Tab (`webview_com.rs`, `state.rs`, `commands.rs`):** Mengganti pemanggilan mentah `ICoreWebView2Controller::SetIsVisible(visible)` pada `set_webview_visible`, `suspend_tab_webview`, dan `resume_tab_webview` ke Tauri/WRY native `webview.show()` / `webview.hide()` (yang mengeksekusi atomik Win32 `ShowWindow(child_hwnd, SW_SHOW/SW_HIDE)` sekaligus `SetIsVisible`), menerapkan dua fase strict hide-then-show pada `sync_window_layout` agar child HWND tab latar tidak pernah mencuri `WM_MOUSEWHEEL`, serta menambahkan `focus_active_tab` (`webview.set_focus()` -> `MoveFocus(PROGRAMMATIC)`) pada `activate_tab`, `open_tab`, `close_tab`, `navigate_omnibox`, `toggle_split_view`, `switch_workspace`, dan penutupan overlay (`should_focus_active_tab_after_overlay`) tanpa mengganggu pengetikan di omnibox.
+  2. **Migrasi Total Frontend Monorepo ke Svelte 5 Runes (`packages/stancraft-ui`, `apps/beyondcraft/ui`, `apps/stancraft/ui`, `.github/specs/tech.md`):** Menghapus React 18.3, `react-dom`, `lucide-react`, `@vitejs/plugin-react`, `@testing-library/react`, dan `eslint-plugin-react-hooks` secara menyeluruh dari monorepo; menggantinya dengan **Svelte 5.63** (`$state`, `$derived`, `$effect`, `$props`, `$bindable`, `{@render}`), `@sveltejs/vite-plugin-svelte`, `svelte-check`, `@lucide/svelte`, `@testing-library/svelte`, dan `eslint-plugin-svelte`.
+  3. **1:1 Layout Parity + Micro-Polish Halus:** Mempertahankan layout Monochrome Industrial 100% identik ditambah transisi Svelte native 120ms (`fade`/`fly`, menghormati `prefers-reduced-motion`) pada Command Palette, Overlays, Modal, dan Library Drawer; aksen depth & indikator tab aktif (`.sc-tab-active`), address bar focus ring lebih halus, serta hover elevation ringan (`.sc-card-lift`) pada Speed Dial New Tab dan kartu aplikasi StanCraft Launcher.
+- **Impact (Verified Before React 18 vs After Svelte 5 & Live Windows 11 Proof):**
+  - **Ukuran Core JS Bundle:**
+    - BeyondCraft core `index-*.js`: `153.0 KB` (React 18) -> **`67.0 KB` (Svelte 5, -56.2% / 2.3x lebih kecil; 25.43 KB gzip)**
+    - StanCraft Launcher `index-*.js`: `182.5 KB` (React 18) -> **`111.4 KB` (Svelte 5, -39.0%; 38.98 KB gzip)**
+  - **Live Windows 11 Scroll & Focus Proof (`Tab 1 Wikipedia -> Tab 2 GitHub -> Tab 1 Wikipedia`):**
+    - `before = 0` -> Win32 Mouse Wheel: **`afterWheel = 266.4 px` (`ok=True`)** -> Win32 Keyboard `PageDown` tanpa klik: **`afterPageDown = 909.6 px` (`ok=True`)** -> Command Palette Open & Dismiss + Wheel: **`afterOverlayDismiss = 1109.6 px` (`ok=True`)**; exit bersih (`exited=True, exitCode=0`).
+  - **Live Svelte 5 RAM (`dist\beyondcraft.exe` 11.24 MB, Task Manager `WorkingSetPrivate`):** Idle **27.6 MB** (7p), 1 Tab `google.com` **49.5 MB** (7p), 5 Tab Campuran **45.6 MB** (7p), 10 Tab Aktif Penuh **57.1 MB** (7p).
+  - **Integritas:** `dist\stancraft.exe` (6.28 MB, `STANCRAFT_ALIVE=True`) dan `C:\CraftbyAlbert\Craft Anything\craft-anything.exe` (SHA-256 `C722BB93E201354A88AE8486DDF26321FDD451E5F20F6D3C462C219035297DB3`, `untouched=True`).

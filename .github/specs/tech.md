@@ -3,7 +3,7 @@
 ## 1. Environment & Toolchain
 - **OS:** Windows 11 Pro 64-bit, WebView2 Runtime v159+
 - **Rust:** `1.100.1-x86_64-pc-windows-gnu` (self-contained `rust-lld` + `mingw`, no MSVC)
-- **Frontend:** Node.js v20, npm workspaces, React 18.3, TypeScript 5 (`strict: true`, zero `any`), Vite, Tailwind CSS 3, Lucide React, Vitest, ESLint, Prettier.
+- **Frontend:** Node.js v20, npm workspaces, Svelte 5 (Runes), TypeScript 5 (`strict: true`, zero `any`), Vite 6, `@sveltejs/vite-plugin-svelte`, `svelte-check`, Tailwind CSS 3, `@lucide/svelte`, Vitest + `@testing-library/svelte`, ESLint (`eslint-plugin-svelte`), Prettier.
 - **License:** Dual `MIT OR Apache-2.0`.
 
 ## 2. Critical Invariants
