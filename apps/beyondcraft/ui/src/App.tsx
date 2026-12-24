@@ -92,6 +92,7 @@ export function App({ api = browserApi }: { api?: BeyondCraftApi }): JSX.Element
     let active = true;
     let unlisten: (() => void) | null = null;
     let unlistenDownloads: (() => void) | null = null;
+    let unlistenBookmarks: (() => void) | null = null;
     void api
       .onStateUpdated((next) => {
         if (!active) {
@@ -105,6 +106,27 @@ export function App({ api = browserApi }: { api?: BeyondCraftApi }): JSX.Element
         unlisten = fn;
       })
       .catch(() => {});
+
+    if (loc.route === "chrome-top" || loc.route === "newtab" || loc.route === "chrome-sidebar") {
+      void api
+        .onBookmarksUpdated(() => {
+          if (!active) {
+            return;
+          }
+          void api
+            .listBookmarks()
+            .then((rows) => {
+              if (active) {
+                setBookmarks(rows);
+              }
+            })
+            .catch(() => {});
+        })
+        .then((fn) => {
+          unlistenBookmarks = fn;
+        })
+        .catch(() => {});
+    }
 
     if (loc.route === "chrome-sidebar") {
       void api
@@ -144,6 +166,7 @@ export function App({ api = browserApi }: { api?: BeyondCraftApi }): JSX.Element
       active = false;
       unlisten?.();
       unlistenDownloads?.();
+      unlistenBookmarks?.();
       if (interval !== null) {
         window.clearInterval(interval);
       }

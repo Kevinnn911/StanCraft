@@ -1,9 +1,9 @@
 // File: apps/beyondcraft/ui/src/pages/NewTabPage.tsx
 
 import { useEffect, useState } from "react";
-import { Cpu, Layers, Moon, Puzzle, Search, Settings, Shield } from "lucide-react";
-import { Badge, Card, Kbd } from "@stancraft/ui";
-import { extractDomain, formatRam, type BeyondCraftApi } from "../lib/tauri";
+import { Bookmark as BookmarkIcon, Clock, Cpu, Download, Layers, Puzzle, Search, Settings, Shield } from "lucide-react";
+import { Card, Kbd } from "@stancraft/ui";
+import { extractDomain, formatRam, searchEngineLabel, type BeyondCraftApi } from "../lib/tauri";
 import type { Bookmark, BrowserWindowSnapshot } from "../types/browser";
 import beyondcraftIcon from "../assets/beyondcraft-icon.png";
 
@@ -53,9 +53,7 @@ export function NewTabPage({
     });
   };
 
-  const totalRamMb = snapshot.memory.total_memory_bytes / (1024 * 1024);
-  const ramBudgetMb = snapshot.max_ram_budget_mb;
-  const ramPct = ramBudgetMb > 0 ? Math.min(100, Math.round((totalRamMb / ramBudgetMb) * 100)) : 0;
+  const engineName = searchEngineLabel(snapshot.default_search_engine);
 
   return (
     <div className="sc-dot-grid flex min-h-screen flex-col items-center justify-center bg-sc-bg px-6 py-10 text-sc-fg">
@@ -69,18 +67,11 @@ export function NewTabPage({
               className="h-12 w-12 rounded-xl border border-sc-border-strong shadow-lg"
             />
             <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-lg font-semibold tracking-tight text-sc-fg">BeyondCraft</h1>
-                {ramBudgetMb > 0 ? (
-                  <Badge tone="ok">{ramBudgetMb} MB Guard</Badge>
-                ) : (
-                  <Badge tone="ok">Turbo Lite · 100% Speed</Badge>
-                )}
-              </div>
+              <h1 className="text-lg font-semibold tracking-tight text-sc-fg">BeyondCraft</h1>
               <p className="mt-0.5 font-mono text-2xs uppercase tracking-widest text-sc-fg-muted">
                 {snapshot.is_incognito
-                  ? "Incognito · Zero Disk Persistence"
-                  : `Rust Core · Profile: ${snapshot.profile_slug}`}
+                  ? "Incognito · Private Session"
+                  : `Profile: ${snapshot.profile_slug} · Search: ${engineName}`}
               </p>
             </div>
           </div>
@@ -106,7 +97,7 @@ export function NewTabPage({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search Google or enter URL (!yt, !gh, !ddg, beyondcraft://...)"
+            placeholder={`Search ${engineName} or enter URL (!yt, !gh, !ddg)`}
             className="w-full bg-transparent text-sm text-sc-fg placeholder:text-sc-fg-muted focus:outline-none"
           />
           <div className="hidden shrink-0 items-center gap-1 sm:flex">
@@ -114,76 +105,34 @@ export function NewTabPage({
           </div>
         </form>
 
-        {/* Live Efficiency Telemetry Strip */}
+        {/* Clean Live Telemetry Strip */}
         <div className="grid grid-cols-3 gap-3 font-mono">
           <Card className="p-3.5 transition-colors hover:border-sc-border-strong">
-            <div className="flex items-center justify-between text-2xs text-sc-fg-muted">
-              <span className="inline-flex items-center gap-1.5">
-                <Cpu className="h-3.5 w-3.5 text-sc-fg" />
-                <span>{ramBudgetMb > 0 ? "RAM Guard" : "Live Browser RAM"}</span>
-              </span>
-              {ramBudgetMb > 0 ? (
-                <span className="text-sc-ok">{ramPct}%</span>
-              ) : (
-                <span className="text-sc-ok">Full JIT</span>
-              )}
+            <div className="flex items-center gap-1.5 text-2xs text-sc-fg-muted">
+              <Shield className="h-3.5 w-3.5 text-sc-ok" />
+              <span>Ads & Trackers Blocked</span>
             </div>
             <div className="mt-1.5 text-base font-semibold text-sc-fg">
-              {ramBudgetMb > 0
-                ? `${formatRam(snapshot.memory.total_memory_bytes)} / ${ramBudgetMb} MB`
-                : formatRam(snapshot.memory.total_memory_bytes)}
+              {snapshot.shield.total_blocked}
             </div>
-            {ramBudgetMb > 0 ? (
-              <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-sc-border">
-                <div
-                  className={`h-full rounded-full transition-all duration-300 ${
-                    ramPct >= 88 ? "bg-sc-warn" : "bg-sc-ok"
-                  }`}
-                  style={{ width: `${ramPct}%` }}
-                />
-              </div>
-            ) : (
-              <div className="mt-1.5 text-2xs text-sc-fg-muted">Zero-bloat Chrome engine</div>
-            )}
+          </Card>
+
+          <Card className="p-3.5 transition-colors hover:border-sc-border-strong">
+            <div className="flex items-center gap-1.5 text-2xs text-sc-fg-muted">
+              <Cpu className="h-3.5 w-3.5 text-sc-fg" />
+              <span>Live Memory</span>
+            </div>
+            <div className="mt-1.5 text-base font-semibold text-sc-fg">
+              {formatRam(snapshot.memory.total_memory_bytes)}
+            </div>
           </Card>
 
           <Card className="p-3.5 transition-colors hover:border-sc-border-strong">
             <div className="flex items-center gap-1.5 text-2xs text-sc-fg-muted">
               <Layers className="h-3.5 w-3.5 text-sc-fg" />
-              <span>Tab Budget</span>
+              <span>Open Tabs</span>
             </div>
-            <div className="mt-1.5 flex items-baseline gap-2">
-              <span className="text-base font-semibold text-sc-fg">
-                {snapshot.max_tabs_per_window > 0
-                  ? `${snapshot.tabs.length} / ${snapshot.max_tabs_per_window}`
-                  : snapshot.tabs.length}
-              </span>
-              {snapshot.memory.hibernated_tabs > 0 ? (
-                <span className="inline-flex items-center gap-0.5 text-2xs text-sc-warn">
-                  <Moon className="h-2.5 w-2.5" /> {snapshot.memory.hibernated_tabs} sleep
-                </span>
-              ) : (
-                <span className="text-2xs text-sc-ok">0ms instant</span>
-              )}
-            </div>
-            <div className="mt-1.5 text-2xs text-sc-fg-muted">
-              {snapshot.hibernation_timeout_secs === 0
-                ? "Auto-sleep OFF · instant switch"
-                : `Auto-sleep after ${snapshot.hibernation_timeout_secs}s`}
-            </div>
-          </Card>
-
-          <Card className="p-3.5 transition-colors hover:border-sc-border-strong">
-            <div className="flex items-center gap-1.5 text-2xs text-sc-fg-muted">
-              <Shield className="h-3.5 w-3.5 text-sc-ok" />
-              <span>Shield Blocked</span>
-            </div>
-            <div className="mt-1.5 text-base font-semibold text-sc-fg">
-              {snapshot.shield.total_blocked}
-            </div>
-            <div className="mt-1.5 text-2xs text-sc-fg-muted">
-              {snapshot.shield.filter_rules_count} active rules
-            </div>
+            <div className="mt-1.5 text-base font-semibold text-sc-fg">{snapshot.tabs.length}</div>
           </Card>
         </div>
 
@@ -191,7 +140,7 @@ export function NewTabPage({
         <div>
           <div className="mb-2 flex items-center justify-between font-mono text-2xs uppercase tracking-wider text-sc-fg-muted">
             <span>Quick Access</span>
-            <span>!yt · !gh · !w · !r</span>
+            <span>!yt · !gh · !w · !ddg</span>
           </div>
           <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
             {speedDial.map((item) => {
@@ -220,27 +169,48 @@ export function NewTabPage({
         </div>
 
         {/* Quick Footer Navigation */}
-        <div className="flex flex-wrap items-center justify-center gap-5 pt-1 font-mono text-2xs text-sc-fg-muted">
+        <div className="flex flex-wrap items-center justify-center gap-4 pt-1 font-mono text-2xs text-sc-fg-muted">
+          <button
+            type="button"
+            onClick={() => navigate("beyondcraft://bookmarks")}
+            className="inline-flex items-center gap-1.5 transition-colors hover:text-sc-fg"
+          >
+            <BookmarkIcon className="h-3 w-3" /> Bookmarks
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate("beyondcraft://history")}
+            className="inline-flex items-center gap-1.5 transition-colors hover:text-sc-fg"
+          >
+            <Clock className="h-3 w-3" /> History
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate("beyondcraft://downloads")}
+            className="inline-flex items-center gap-1.5 transition-colors hover:text-sc-fg"
+          >
+            <Download className="h-3 w-3" /> Downloads
+          </button>
           <button
             type="button"
             onClick={() => navigate("beyondcraft://extensions")}
             className="inline-flex items-center gap-1.5 transition-colors hover:text-sc-fg"
           >
-            <Puzzle className="h-3 w-3" /> Extensions & Userscripts
+            <Puzzle className="h-3 w-3" /> Extensions
           </button>
           <button
             type="button"
             onClick={() => navigate("beyondcraft://performance")}
             className="inline-flex items-center gap-1.5 transition-colors hover:text-sc-fg"
           >
-            <Cpu className="h-3 w-3" /> Performance & 70 MB Cap
+            <Cpu className="h-3 w-3" /> Task Manager
           </button>
           <button
             type="button"
             onClick={() => navigate("beyondcraft://settings")}
             className="inline-flex items-center gap-1.5 transition-colors hover:text-sc-fg"
           >
-            <Settings className="h-3 w-3" /> Settings & Import
+            <Settings className="h-3 w-3" /> Settings
           </button>
         </div>
       </div>

@@ -90,7 +90,7 @@ const snapshot: BrowserWindowSnapshot = {
   google_suggest_enabled: true,
   memory_profile: "turbo_lite",
   eco_mode: false,
-  max_tabs_per_window: 10,
+  max_tabs_per_window: 0,
   max_ram_budget_mb: 0,
   notice: null,
 };
@@ -100,6 +100,8 @@ function makeApi(): BeyondCraftApi {
     getWindowSnapshot: vi.fn().mockResolvedValue(snapshot),
     onStateUpdated: vi.fn().mockResolvedValue(() => {}),
     onDownloadsUpdated: vi.fn().mockResolvedValue(() => {}),
+    onBookmarksUpdated: vi.fn().mockResolvedValue(() => {}),
+    onFocusOmnibox: vi.fn().mockResolvedValue(() => {}),
     openTab: vi.fn().mockResolvedValue("tab-9"),
     activateTab: vi.fn().mockResolvedValue(undefined),
     closeTab: vi.fn().mockResolvedValue(undefined),
@@ -192,12 +194,18 @@ function makeApi(): BeyondCraftApi {
 }
 
 describe("BeyondCraft Internal Pages", () => {
-  it("NewTabPage submits Google search and renders Shield + RAM telemetry", () => {
+  it("NewTabPage respects DuckDuckGo search engine placeholder and submits query", () => {
     const api = makeApi();
-    render(<NewTabPage snapshot={snapshot} bookmarks={[]} api={api} />);
+    render(
+      <NewTabPage
+        snapshot={{ ...snapshot, default_search_engine: "duckduckgo" }}
+        bookmarks={[]}
+        api={api}
+      />,
+    );
 
     expect(screen.getByText("42")).toBeInTheDocument();
-    const input = screen.getByPlaceholderText(/Search Google or enter URL/i);
+    const input = screen.getByPlaceholderText(/Search DuckDuckGo or enter URL/i);
     fireEvent.change(input, { target: { value: "rust async runtime" } });
     fireEvent.submit(input.closest("form")!);
     expect(api.navigateOmnibox).toHaveBeenCalledWith({
@@ -218,30 +226,16 @@ describe("BeyondCraft Internal Pages", () => {
     expect(screen.getByRole("button", { name: /Save Userscript/i })).toBeInTheDocument();
   });
 
-  it("PerformancePage triggers hibernateAllIdleTabs and switches Memory Profile, RAM cap, and Max Tabs", () => {
+  it("PerformancePage renders clean Task Manager without Eco/Profile/Hard-Cap clutter", () => {
     const api = makeApi();
     render(<PerformancePage snapshot={snapshot} api={api} />);
 
-    fireEvent.click(screen.getByRole("button", { name: /Hibernate All Idle Tabs/i }));
-    expect(api.hibernateAllIdleTabs).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("Task Manager & Memory")).toBeInTheDocument();
+    expect(screen.queryByText(/Eco Mode/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Hard Cap/i)).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: /Balanced/i }));
-    expect(api.updateBrowserSettings).toHaveBeenCalledWith({
-      windowId: "win-1",
-      memoryProfile: "balanced",
-    });
-
-    fireEvent.click(screen.getByRole("button", { name: /70 MB Hard Cap/i }));
-    expect(api.updateBrowserSettings).toHaveBeenCalledWith({
-      windowId: "win-1",
-      maxRamBudgetMb: 70,
-    });
-
-    fireEvent.click(screen.getByRole("button", { name: /5 Tabs/i }));
-    expect(api.updateBrowserSettings).toHaveBeenCalledWith({
-      windowId: "win-1",
-      maxTabsPerWindow: 5,
-    });
+    fireEvent.click(screen.getByRole("button", { name: /Optimize Memory/i }));
+    expect(api.purgeBrowserRam).toHaveBeenCalledWith("win-1");
   });
 
   it("DownloadsPage refreshes live when beyondcraft://downloads-updated fires", async () => {
@@ -274,11 +268,17 @@ describe("BeyondCraft Internal Pages", () => {
     expect(await screen.findByText("beyondcraft-release.zip")).toBeInTheDocument();
   });
 
-  it("SettingsPage shows detected browser importer and search engine selector", async () => {
+  it("SettingsPage switches search engine to DuckDuckGo and shows detected browser importer", async () => {
     const api = makeApi();
     render(<SettingsPage snapshot={snapshot} api={api} />);
 
     expect(await screen.findByText("Microsoft Edge")).toBeInTheDocument();
     expect(screen.getByText("Beyonder Shield (Network + Cosmetic CSS)")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "DuckDuckGo" }));
+    expect(api.updateBrowserSettings).toHaveBeenCalledWith({
+      windowId: "win-1",
+      defaultSearchEngine: "duckduckgo",
+    });
   });
 });

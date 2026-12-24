@@ -8,7 +8,6 @@ import {
   Download,
   Globe,
   Layers,
-  Moon,
   Pin,
   Plus,
   X,
@@ -47,14 +46,33 @@ export function ChromeSidebar({
   const regularTabs = workspaceTabs.filter((t) => !t.is_pinned);
 
   if (snapshot.drawer !== "none") {
+    const drawerTabs: { id: "bookmarks" | "history" | "downloads"; label: string }[] = [
+      { id: "bookmarks", label: "Bookmarks" },
+      { id: "history", label: "History" },
+      { id: "downloads", label: "Downloads" },
+    ];
     return (
       <div className="flex h-full flex-col border-r border-sc-border bg-sc-surface text-sc-fg">
-        <div className="flex h-9 items-center justify-between border-b border-sc-border px-3">
-          <span className="font-mono text-2xs uppercase tracking-wider text-sc-fg">
-            {snapshot.drawer}
-          </span>
+        <div className="flex h-9 items-center justify-between border-b border-sc-border px-2">
+          <div className="flex items-center gap-0.5">
+            {drawerTabs.map((dt) => (
+              <button
+                key={dt.id}
+                type="button"
+                onClick={() => void api.setSidebarDrawer(snapshot.window_id, dt.id)}
+                className={`rounded px-2 py-1 font-mono text-2xs transition-colors ${
+                  snapshot.drawer === dt.id
+                    ? "bg-sc-active font-medium text-sc-fg"
+                    : "text-sc-fg-muted hover:text-sc-fg"
+                }`}
+              >
+                {dt.label}
+              </button>
+            ))}
+          </div>
           <button
             type="button"
+            aria-label="Close library drawer"
             onClick={() => void api.setSidebarDrawer(snapshot.window_id, "none")}
             className="rounded p-1 text-sc-fg-muted hover:bg-sc-hover hover:text-sc-fg"
           >
@@ -211,9 +229,7 @@ export function ChromeSidebar({
         {/* Vertical Tabs */}
         <div className="mb-1 flex items-center justify-between px-1">
           <span className="font-mono text-2xs uppercase tracking-wider text-sc-fg-muted">
-            {snapshot.max_tabs_per_window > 0
-              ? `Tabs (${snapshot.tabs.length}/${snapshot.max_tabs_per_window})`
-              : `Tabs (${regularTabs.length})`}
+            Tabs ({regularTabs.length})
           </span>
           <button
             type="button"
@@ -236,7 +252,7 @@ export function ChromeSidebar({
                   isActive
                     ? "bg-sc-active font-medium text-sc-fg"
                     : "text-sc-fg-secondary hover:bg-sc-hover hover:text-sc-fg"
-                } ${tab.is_hibernated ? "opacity-65" : ""}`}
+                }`}
               >
                 {tab.favicon_url ? (
                   <img
@@ -249,21 +265,6 @@ export function ChromeSidebar({
                   <Globe className="h-3 w-3 shrink-0" />
                 )}
                 <span className="min-w-0 flex-1 truncate">{tab.title || "New Tab"}</span>
-                {tab.is_hibernated ? (
-                  <span className="font-mono text-2xs text-sc-warn">zZ</span>
-                ) : !isActive ? (
-                  <button
-                    type="button"
-                    title="Hibernate tab"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      void api.hibernateTab(tab.id);
-                    }}
-                    className="hidden rounded p-0.5 text-sc-fg-muted hover:bg-sc-surface hover:text-sc-fg group-hover:inline-flex"
-                  >
-                    <Moon className="h-3 w-3" />
-                  </button>
-                ) : null}
                 <button
                   type="button"
                   title="Open in Split View"
@@ -292,21 +293,38 @@ export function ChromeSidebar({
         </div>
       </div>
 
-      {/* Sidebar RAM Footer */}
+      {/* Sidebar Library & Memory Footer */}
       <div className="border-t border-sc-border bg-sc-surface p-2.5">
-        <div className="flex items-center justify-between font-mono text-2xs text-sc-fg-secondary">
-          <span>RAM: {formatRam(snapshot.memory.total_memory_bytes)}</span>
-          <span>{snapshot.memory.hibernated_tabs} sleeping</span>
+        <div className="mb-2 flex items-center justify-between gap-1">
+          <button
+            type="button"
+            title="Bookmarks"
+            onClick={() => void api.setSidebarDrawer(snapshot.window_id, "bookmarks")}
+            className="flex flex-1 items-center justify-center gap-1 rounded border border-sc-border bg-sc-bg py-1 text-2xs text-sc-fg-secondary hover:border-sc-border-strong hover:text-sc-fg"
+          >
+            <BookmarkIcon className="h-3 w-3" />
+          </button>
+          <button
+            type="button"
+            title="History"
+            onClick={() => void api.setSidebarDrawer(snapshot.window_id, "history")}
+            className="flex flex-1 items-center justify-center gap-1 rounded border border-sc-border bg-sc-bg py-1 text-2xs text-sc-fg-secondary hover:border-sc-border-strong hover:text-sc-fg"
+          >
+            <Clock className="h-3 w-3" />
+          </button>
+          <button
+            type="button"
+            title="Downloads"
+            onClick={() => void api.setSidebarDrawer(snapshot.window_id, "downloads")}
+            className="flex flex-1 items-center justify-center gap-1 rounded border border-sc-border bg-sc-bg py-1 text-2xs text-sc-fg-secondary hover:border-sc-border-strong hover:text-sc-fg"
+          >
+            <Download className="h-3 w-3" />
+          </button>
         </div>
-        <Button
-          variant="secondary"
-          size="xs"
-          className="mt-2 w-full"
-          onClick={() => void api.hibernateAllIdleTabs()}
-        >
-          <Moon className="h-3 w-3" />
-          <span>Hibernate Idle Tabs</span>
-        </Button>
+        <div className="flex items-center justify-between font-mono text-2xs text-sc-fg-secondary">
+          <span>Memory: {formatRam(snapshot.memory.total_memory_bytes)}</span>
+          <span>{snapshot.tabs.length} tabs</span>
+        </div>
       </div>
     </div>
   );

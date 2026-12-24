@@ -80,6 +80,15 @@ textarea,
   background-size: 20px 20px;
 }
 
+.sc-no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.sc-no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
 @keyframes sc-progress-slide {
   0% {
     transform: translateX(-100%) scaleX(0.35);

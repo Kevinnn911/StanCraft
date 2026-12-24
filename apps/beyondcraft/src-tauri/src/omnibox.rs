@@ -24,6 +24,41 @@ fn encode_query(q: &str) -> String {
     url::form_urlencoded::byte_serialize(q.as_bytes()).collect()
 }
 
+pub fn search_engine_display_name(engine: &str) -> &'static str {
+    match engine.trim().to_ascii_lowercase().as_str() {
+        "duckduckgo" | "ddg" => "DuckDuckGo",
+        "bing" => "Bing",
+        "brave" => "Brave Search",
+        "youtube" | "yt" => "YouTube",
+        "github" | "gh" => "GitHub",
+        "wikipedia" | "w" => "Wikipedia",
+        _ => "Google",
+    }
+}
+
+pub fn internal_page_title(page: &str) -> String {
+    match page.trim().trim_matches('/').to_ascii_lowercase().as_str() {
+        "" | "newtab" => "New Tab".to_string(),
+        "settings" => "Settings".to_string(),
+        "extensions" => "Extensions".to_string(),
+        "history" => "History".to_string(),
+        "bookmarks" => "Bookmarks".to_string(),
+        "downloads" => "Downloads".to_string(),
+        "performance" => "Task Manager".to_string(),
+        other => format!("BeyondCraft · {other}"),
+    }
+}
+
+pub fn build_suggest_endpoint(engine: &str, query: &str) -> String {
+    let encoded = encode_query(query);
+    match engine.trim().to_ascii_lowercase().as_str() {
+        "duckduckgo" | "ddg" => format!("https://duckduckgo.com/ac/?q={encoded}&type=list"),
+        "bing" => format!("https://api.bing.com/osjson.aspx?query={encoded}"),
+        "brave" => format!("https://search.brave.com/api/suggest?q={encoded}"),
+        _ => format!("https://suggestqueries.google.com/complete/search?client=chrome&q={encoded}"),
+    }
+}
+
 pub fn build_search_url(engine: &str, query: &str) -> (String, String) {
     let encoded = encode_query(query);
     match engine.to_ascii_lowercase().as_str() {
@@ -195,15 +230,12 @@ pub fn classify_input(raw_input: &str, default_engine: &str) -> CoreResult<Omnib
     })
 }
 
-pub async fn fetch_google_suggestions(query: &str) -> Vec<String> {
+pub async fn fetch_search_suggestions(engine: &str, query: &str) -> Vec<String> {
     let trimmed = query.trim();
     if trimmed.is_empty() || trimmed.len() > 200 {
         return Vec::new();
     }
-    let encoded = encode_query(trimmed);
-    let url = format!(
-        "https://suggestqueries.google.com/complete/search?client=chrome&q={encoded}"
-    );
+    let url = build_suggest_endpoint(engine, trimmed);
     let Ok(client) = reqwest::Client::builder()
         .timeout(std::time::Duration::from_millis(1200))
         .build()
@@ -305,5 +337,26 @@ mod tests {
         );
         assert!(classify_input("data:image/svg+xml,<svg onload=alert(1)>", "google").is_err());
         assert!(classify_input("data:application/xhtml+xml,<html/>", "google").is_err());
+    }
+
+    #[test]
+    fn search_engine_urls_labels_and_suggest_endpoints_respect_selected_engine() {
+        let ddg = classify_input("rust browser", "duckduckgo").expect("ddg");
+        assert_eq!(
+            ddg,
+            OmniboxAction::Search {
+                engine: "duckduckgo".to_string(),
+                query: "rust browser".to_string(),
+                url: "https://duckduckgo.com/?q=rust+browser".to_string(),
+            }
+        );
+        assert_eq!(search_engine_display_name("duckduckgo"), "DuckDuckGo");
+        assert_eq!(search_engine_display_name("brave"), "Brave Search");
+        assert_eq!(search_engine_display_name("bing"), "Bing");
+        assert!(build_suggest_endpoint("duckduckgo", "rust").starts_with("https://duckduckgo.com/ac/?q=rust"));
+        assert!(build_suggest_endpoint("bing", "rust").starts_with("https://api.bing.com/osjson.aspx?query=rust"));
+        assert!(build_suggest_endpoint("brave", "rust").starts_with("https://search.brave.com/api/suggest?q=rust"));
+        assert_eq!(internal_page_title("performance"), "Task Manager");
+        assert_eq!(internal_page_title("settings"), "Settings");
     }
 }

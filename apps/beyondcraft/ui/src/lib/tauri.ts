@@ -27,6 +27,8 @@ export interface BeyondCraftApi {
   getWindowSnapshot: (windowId?: string) => Promise<BrowserWindowSnapshot>;
   onStateUpdated: (cb: (snap: BrowserWindowSnapshot) => void) => Promise<UnlistenFn>;
   onDownloadsUpdated: (cb: () => void) => Promise<UnlistenFn>;
+  onBookmarksUpdated: (cb: () => void) => Promise<UnlistenFn>;
+  onFocusOmnibox: (cb: (windowId: string) => void) => Promise<UnlistenFn>;
   openTab: (args: {
     windowId?: string;
     url?: string;
@@ -128,6 +130,9 @@ export const browserApi: BeyondCraftApi = {
   onStateUpdated: (cb) =>
     listen<BrowserWindowSnapshot>("beyondcraft://state-updated", (e) => cb(e.payload)),
   onDownloadsUpdated: (cb) => listen("beyondcraft://downloads-updated", () => cb()),
+  onBookmarksUpdated: (cb) => listen("beyondcraft://bookmarks-updated", () => cb()),
+  onFocusOmnibox: (cb) =>
+    listen<string>("beyondcraft://focus-omnibox", (e) => cb(e.payload)),
   openTab: ({ windowId, url, workspaceId, activate }) =>
     invoke("open_tab", {
       windowId: windowId ?? null,
@@ -278,5 +283,19 @@ export function extractDomain(rawUrl: string): string {
     return new URL(rawUrl).hostname;
   } catch {
     return "";
+  }
+}
+
+export function searchEngineLabel(engine: string): string {
+  switch (engine.trim().toLowerCase()) {
+    case "duckduckgo":
+    case "ddg":
+      return "DuckDuckGo";
+    case "bing":
+      return "Bing";
+    case "brave":
+      return "Brave Search";
+    default:
+      return "Google";
   }
 }

@@ -120,3 +120,17 @@ Catatan bug, root cause, dan resolusi teknis selama pengembangan dan verifikasi.
 - **Solution:** Menerapkan filter `http://*`+`https://*`, `AtomicBool` shield, 3-tier `MemoryProfile` (`--js-flags="--lite-mode --max-old-space-size=96"` + `--num-raster-threads=1`), async SQLite offload, cache `workspaces`/`enabled_userscripts`, 50 ms coalescing, generation-counter 2s RAM trim, perbaikan penuh seluruh 12 bug di atas beserta 6 regression tests baru (5 Rust + 1 Vitest), dan flag `-StopRunning` di `scripts/package-portable.ps1`.
 - **Verified Live (Windows 11):** 67/67 tests lulus, `dist\beyondcraft.exe` (11.18 MB) Idle **23.9–24.5 MB**, 1 tab Google peak **91.7 MB** -> settled **17.0–33.1 MB**, 10 tab **13.6–33.0 MB**, `WM_CLOSE` exit=0, dan `dist\stancraft.exe` (6.29 MB) `CloseMainWindow` -> `stayedAlive=True, mainHidden=True`.
 - **Target Deadline:** 2026-12-23 (Selesai)
+
+
+### 10. Search Engine Tetap Mengarah ke Google Setelah Diganti ke DuckDuckGo & 9 Bug UI/UX
+- **[PRIORITY]:** P1 (Core UX & Correctness)
+- **Location:** `apps/beyondcraft/src-tauri/src/{omnibox.rs, commands.rs, state.rs, webview_com.rs, layout.rs}`, `packages/stancraft-ui/src/styles/theme.css`, `apps/beyondcraft/ui/src/{App.tsx, lib/tauri.ts, surfaces/{ChromeTop.tsx, ChromeOverlay.tsx, ChromeSidebar.tsx}, pages/{NewTabPage.tsx, PerformancePage.tsx, SettingsPage.tsx}}`
+- **Severity:** High
+- **Status:** RESOLVED
+- **Root Cause:**
+  1. `get_omnibox_suggestions` men-hardcode URL `https://www.google.com/search?q=` dan label `"Google Search"` untuk seluruh saran autocomplete meski `default_search_engine` diubah ke `duckduckgo`/`bing`/`brave`.
+  2. Placeholder & teks bantuan di `ChromeTop`, `ChromeOverlay`, `NewTabPage`, dan `SettingsPage` men-hardcode `"Google"`, dan mode Incognito mengabaikan preferensi `default_search_engine` profil utama.
+  3. 9 bug UI: `App.tsx` tidak me-refresh bookmarks live saat Star/import/hapus; `Ctrl+L` tidak memfokuskan `<input>` address bar; `set_overlay` menjalankan `sync_window_layout` tiap ketikan; Command Palette tanpa navigasi `ArrowUp`/`ArrowDown`/`Enter`; `TOP_BAR_ZEN = 38px` memotong 2px bawah Row 2 (`40px`); scrollbar horizontal memeras tinggi tab bar; judul tab internal memakai format mentah `BeyondCraft · settings`; tidak ada akses cepat drawer History/Bookmarks/Downloads; dan clutter mode Eco/Cap/Sleep.
+- **Solution:** Memakai `fetch_search_suggestions(&engine, ...)` + `build_search_url(&engine, ...)` + `search_engine_display_name(&engine)` + pewarisan read-only di Incognito + broadcast settings ke semua jendela; menambahkan event `beyondcraft://bookmarks-updated` & `beyondcraft://focus-omnibox`, guard `overlay_changed` di `set_overlay`, navigasi keyboard Command Palette, `TOP_BAR_ZEN = 42.0`, `.sc-no-scrollbar`, `internal_page_title`, tombol Library Drawer, serta menyederhanakan UI ke 1 mode default optimal tanpa clutter.
+- **Verified Live (Windows 11 + CDP):** 72/72 test lulus, `[CDP-DDG]` memverifikasi `navUrl="https://duckduckgo.com/?q=rust+browser"` & placeholder `"Search DuckDuckGo..."`, `[CDP-BOOKMARK+LAYOUT]` memverifikasi `bmVisible=true` & `layoutsOk=true`, Idle **19.8 MB**, Google **27.1 MB**, GitHub **67.0 MB**, 10 Tab Live **126.2 MB**, `ExitCode=0`.
+- **Target Deadline:** 2026-12-24 (Selesai)

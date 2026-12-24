@@ -14,8 +14,8 @@ use crate::importer::{
 };
 use crate::layout::{LayoutMode, SidebarDrawer};
 use crate::omnibox::{
-    classify_input, fetch_google_suggestions, validate_internal_page, OmniboxAction,
-    OmniboxSuggestion,
+    build_search_url, classify_input, fetch_search_suggestions, internal_page_title,
+    search_engine_display_name, validate_internal_page, OmniboxAction, OmniboxSuggestion,
 };
 use crate::profiles::{create_profile, list_profiles, validate_profile_slug, ProfileInfo};
 use crate::state::{BrowserState, BrowserWindowSnapshot, OverlayKind};
@@ -32,7 +32,7 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use uuid::Uuid;
 
 fn resolve_window_id(state: &BrowserState, window_id: Option<String>) -> Result<String, String> {
@@ -167,11 +167,7 @@ pub async fn navigate_omnibox(
                 t.snapshot.is_loading = !BrowserState::is_internal_url(&target_url);
                 if BrowserState::is_internal_url(&target_url) {
                     let p = target_url.strip_prefix("beyondcraft://").unwrap_or("newtab");
-                    t.snapshot.title = if p == "newtab" {
-                        "New Tab".to_string()
-                    } else {
-                        format!("BeyondCraft · {p}")
-                    };
+                    t.snapshot.title = internal_page_title(p);
                 }
             }
         }
@@ -246,17 +242,19 @@ pub async fn get_omnibox_suggestions(
         }
     }
 
-    // 3. Google live autocomplete (if enabled)
+    // 3. Live autocomplete suggestions using the user's selected search engine (DuckDuckGo/Google/Bing/Brave)
     let suggest_on = *state.google_suggest_enabled.read().expect("suggest");
     if suggest_on {
-        let suggestions = fetch_google_suggestions(trimmed).await;
+        let engine = state.default_search_engine.read().expect("engine").clone();
+        let engine_label = search_engine_display_name(&engine);
+        let suggestions = fetch_search_suggestions(&engine, trimmed).await;
         for s in suggestions {
-            let encoded: String = url::form_urlencoded::byte_serialize(s.as_bytes()).collect();
+            let (_, search_url) = build_search_url(&engine, &s);
             out.push(OmniboxSuggestion {
                 kind: "search".to_string(),
                 label: s,
-                url: format!("https://www.google.com/search?q={encoded}"),
-                detail: "Google Search".to_string(),
+                url: search_url,
+                detail: format!("{engine_label} Search"),
             });
         }
     }
@@ -488,15 +486,19 @@ pub async fn set_overlay(
     omnibox_query: Option<String>,
 ) -> Result<(), String> {
     let wid = resolve_window_id(&state, window_id)?;
+    let mut overlay_changed = false;
     if let Ok(mut wins) = state.windows.lock() {
         if let Some(w) = wins.get_mut(&wid) {
+            overlay_changed = w.overlay != overlay;
             w.overlay = overlay;
             if let Some(q) = omnibox_query {
                 w.omnibox_query = q;
             }
         }
     }
-    state.sync_window_layout(&app, &wid);
+    if overlay_changed {
+        state.sync_window_layout(&app, &wid);
+    }
     state.emit_window_state(&app, &wid);
     Ok(())
 }
@@ -687,6 +689,7 @@ pub fn add_bookmark(
             input.on_toolbar,
         )
         .map_err(|e| e.to_string())?;
+    let _ = app.emit("beyondcraft://bookmarks-updated", ());
     if let Ok(wid) = resolve_window_id(&state, input.window_id) {
         state.emit_window_state(&app, &wid);
     }
@@ -701,6 +704,7 @@ pub fn delete_bookmark(
     id: String,
 ) -> Result<(), String> {
     state.db.delete_bookmark(&id).map_err(|e| e.to_string())?;
+    let _ = app.emit("beyondcraft://bookmarks-updated", ());
     if let Ok(wid) = resolve_window_id(&state, window_id) {
         state.emit_window_state(&app, &wid);
     }
@@ -1062,6 +1066,7 @@ pub fn import_bookmarks(
 ) -> Result<ImportSummary, String> {
     let summary =
         import_bookmarks_from_file(&state.db, &PathBuf::from(file_path)).map_err(|e| e.to_string())?;
+    let _ = app.emit("beyondcraft://bookmarks-updated", ());
     if let Ok(wid) = resolve_window_id(&state, window_id) {
         state.emit_window_state(&app, &wid);
     }
@@ -1070,14 +1075,23 @@ pub fn import_bookmarks(
 
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct UpdateBrowserSettingsInput {
+    #[serde(default)]
     pub window_id: Option<String>,
+    #[serde(default)]
     pub default_search_engine: Option<String>,
+    #[serde(default)]
     pub hibernation_timeout_secs: Option<u64>,
+    #[serde(default)]
     pub google_suggest_enabled: Option<bool>,
+    #[serde(default)]
     pub memory_profile: Option<MemoryProfile>,
+    #[serde(default)]
     pub eco_mode: Option<bool>,
+    #[serde(default)]
     pub max_tabs_per_window: Option<usize>,
+    #[serde(default)]
     pub max_ram_budget_mb: Option<u64>,
+    #[serde(default)]
     pub suite_config: Option<SuiteConfig>,
 }
 
@@ -1143,8 +1157,15 @@ pub fn update_browser_settings(
         save_config(&state.paths.config_path, &cfg).map_err(|e| e.to_string())?;
         *state.suite_config.write().expect("suite_config") = cfg;
     }
-    if let Ok(wid) = resolve_window_id(&state, input.window_id) {
-        state.emit_window_state(&app, &wid);
+    let all_wids: Vec<String> = state.windows.lock().expect("windows").keys().cloned().collect();
+    if all_wids.is_empty() {
+        if let Ok(wid) = resolve_window_id(&state, input.window_id) {
+            state.emit_window_state(&app, &wid);
+        }
+    } else {
+        for wid in all_wids {
+            state.emit_window_state(&app, &wid);
+        }
     }
     Ok(())
 }

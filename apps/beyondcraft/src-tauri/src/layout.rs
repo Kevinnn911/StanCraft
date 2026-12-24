@@ -4,9 +4,9 @@ use serde::{Deserialize, Serialize};
 
 pub const TOP_BAR_HORIZONTAL_NO_BM: f64 = 78.0;
 pub const TOP_BAR_HORIZONTAL_WITH_BM: f64 = 106.0;
-pub const TOP_BAR_VERTICAL_NO_BM: f64 = 44.0;
-pub const TOP_BAR_VERTICAL_WITH_BM: f64 = 72.0;
-pub const TOP_BAR_ZEN: f64 = 38.0;
+pub const TOP_BAR_VERTICAL_NO_BM: f64 = 42.0;
+pub const TOP_BAR_VERTICAL_WITH_BM: f64 = 70.0;
+pub const TOP_BAR_ZEN: f64 = 42.0;
 pub const SIDEBAR_VERTICAL_WIDTH: f64 = 240.0;
 pub const SIDEBAR_DRAWER_WIDTH: f64 = 320.0;
 pub const SPLIT_DIVIDER_PX: f64 = 4.0;

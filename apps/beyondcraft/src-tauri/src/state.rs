@@ -203,43 +203,63 @@ impl BrowserState {
             .map(|v| v != "false")
             .unwrap_or(true);
 
-        let default_search_engine = db
-            .get_setting("default_search_engine")
-            .ok()
-            .flatten()
+        // Inherit user's saved search engine & autocomplete preference read-only in Incognito
+        let (incognito_engine, incognito_suggest) = if is_incognito {
+            let base_db_path = paths.profiles_dir.join(&profile_slug).join("beyondcraft.db");
+            if base_db_path.exists() {
+                BrowserDb::open(&base_db_path)
+                    .ok()
+                    .map(|base_db| {
+                        (
+                            base_db.get_setting("default_search_engine").ok().flatten(),
+                            base_db
+                                .get_setting("google_suggest_enabled")
+                                .ok()
+                                .flatten()
+                                .map(|v| v != "false"),
+                        )
+                    })
+                    .unwrap_or((None, None))
+            } else {
+                (None, None)
+            }
+        } else {
+            (None, None)
+        };
+
+        let default_search_engine = incognito_engine
+            .or_else(|| db.get_setting("default_search_engine").ok().flatten())
             .unwrap_or_else(|| "google".to_string());
 
-        // One-time migration to v5: TurboLite full Chrome speed + auto-hibernation OFF (0ms instant tab switching)
+        // One-time migration to v6: clean single default engine (full Chrome speed, zero eco/cap/sleep/tab-limit clutter)
         if !is_incognito {
             let perf_ver = db.get_setting("perf_profile_version").ok().flatten();
-            if perf_ver.as_deref() != Some("5") {
+            if perf_ver.as_deref() != Some("6") {
                 let _ = db.set_setting("memory_profile", MemoryProfile::TurboLite.as_str());
                 let _ = db.set_setting("max_ram_budget_mb", "0");
                 let _ = db.set_setting("hibernation_timeout_secs", "0");
+                let _ = db.set_setting("max_tabs_per_window", "0");
                 let _ = db.set_setting("eco_mode", "false");
-                let _ = db.set_setting("perf_profile_version", "5");
+                let _ = db.set_setting("perf_profile_version", "6");
             }
         }
 
-        let memory_profile = db
-            .get_setting("memory_profile")
-            .ok()
-            .flatten()
-            .and_then(|v| MemoryProfile::from_setting(&v))
-            .unwrap_or(MemoryProfile::TurboLite);
+        let memory_profile = MemoryProfile::TurboLite;
 
         let hibernation_timeout_secs = db
             .get_setting("hibernation_timeout_secs")
             .ok()
             .flatten()
             .and_then(|v| v.parse::<u64>().ok())
-            .unwrap_or_else(|| memory_profile.default_hibernation_timeout_secs());
+            .unwrap_or(0);
 
-        let google_suggest_enabled = db
-            .get_setting("google_suggest_enabled")
-            .ok()
-            .flatten()
-            .map(|v| v != "false")
+        let google_suggest_enabled = incognito_suggest
+            .or_else(|| {
+                db.get_setting("google_suggest_enabled")
+                    .ok()
+                    .flatten()
+                    .map(|v| v != "false")
+            })
             .unwrap_or(true);
 
         let max_tabs_per_window = db
@@ -248,7 +268,7 @@ impl BrowserState {
             .flatten()
             .and_then(|v| v.parse::<usize>().ok())
             .map(|n| n.min(50))
-            .unwrap_or(10);
+            .unwrap_or(0);
 
         let max_ram_budget_mb = db
             .get_setting("max_ram_budget_mb")
@@ -1126,10 +1146,8 @@ impl BrowserState {
                 .unwrap_or_else(|| "main".to_string())
         });
 
-        let initial_title = if url == "beyondcraft://newtab" {
-            "New Tab".to_string()
-        } else if let Some(p) = url.strip_prefix("beyondcraft://") {
-            format!("BeyondCraft · {}", p)
+        let initial_title = if let Some(p) = url.strip_prefix("beyondcraft://") {
+            crate::omnibox::internal_page_title(p)
         } else {
             url.to_string()
         };
@@ -1228,10 +1246,8 @@ impl BrowserState {
         });
         let initial_title = if let Some(t) = title_override.map(str::trim).filter(|s| !s.is_empty()) {
             t.to_string()
-        } else if url == "beyondcraft://newtab" {
-            "New Tab".to_string()
         } else if let Some(p) = url.strip_prefix("beyondcraft://") {
-            format!("BeyondCraft · {p}")
+            crate::omnibox::internal_page_title(p)
         } else {
             url.to_string()
         };
@@ -1646,7 +1662,7 @@ mod tests {
         let st = BrowserState::new(paths, "default".to_string(), false).expect("state");
         assert_eq!(*st.memory_profile.read().expect("mp"), MemoryProfile::TurboLite);
         assert_eq!(st.hibernation_timeout_secs.load(Ordering::Relaxed), 0);
-        assert_eq!(st.max_tabs_per_window.load(Ordering::Relaxed), 10);
+        assert_eq!(st.max_tabs_per_window.load(Ordering::Relaxed), 0);
         assert_eq!(st.max_ram_budget_mb.load(Ordering::Relaxed), 0);
     }
 
@@ -1696,6 +1712,27 @@ mod tests {
         assert_eq!(
             select_eviction_candidate_for_tab_cap(&protected, Some("t-active"), None, &meta),
             None
+        );
+    }
+
+    #[test]
+    fn incognito_inherits_default_profile_search_engine_read_only() {
+        let suite = TempDir::new().expect("suite");
+        let appdata = TempDir::new().expect("appdata");
+        let paths = resolve_suite_paths(suite.path(), appdata.path()).expect("paths");
+
+        let normal = BrowserState::new(paths.clone(), "default".to_string(), false).expect("normal");
+        normal
+            .db
+            .set_setting("default_search_engine", "duckduckgo")
+            .expect("save ddg");
+        drop(normal);
+
+        let incog = BrowserState::new(paths, "default".to_string(), true).expect("incog");
+        assert!(incog.is_incognito);
+        assert_eq!(
+            incog.default_search_engine.read().expect("eng").as_str(),
+            "duckduckgo"
         );
     }
 }

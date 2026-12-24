@@ -171,3 +171,20 @@ Log implementasi resmi proyek **StanCraft Suite Launcher** dan **BeyondCraft Bro
   - **1 Tab (`github.com`):** **56.8 MB** (7 proses; di bawah 70 MB secara alami!)
   - **10 Tab LIVE Sekaligus (0 sleeping — Example, GitHub, YouTube, Crates, Docs.rs, MDN, HN, Wikipedia, StackOverflow, Google):** **103.2 MB** (8 proses — **~15x–20x lebih ringan dari Chrome 1.5–2.0 GB dengan 0 ms instant switch!**)
   - **1 Tab (`youtube.com`):** **235.4 MB** (7 proses; bebas ekspansi 100% full speed)
+
+
+## [DONE] BeyondCraft v1.0 Clean Default Engine, Fix Search Engine DuckDuckGo & 9 UI/UX Bugfixes
+
+- **Status:** `[DONE]` — Terverifikasi penuh (72/72 automated tests: 54 Rust + 18 Vitest, `cargo clippy --workspace --all-targets -- -D warnings` 0 peringatan, `tsc` & `eslint --max-warnings 0` 0 peringatan, `dist\` diperbarui bersih, dan verifikasi live Windows 11 + CDP DuckDuckGo/Bookmarks/Layouts lulus)
+- **Feature:**
+  1. **1 Mode Default Tunggal Tanpa Clutter (`state.rs`, `webview_com.rs`, `PerformancePage.tsx`, `ChromeTop.tsx`, `ChromeSidebar.tsx`, `ChromeOverlay.tsx`, `NewTabPage.tsx`):** Menghapus seluruh UI mode Eco, 5 kartu Memory Profile, Hard RAM Cap, Auto-Sleep Tab, dan batas artifisial 10 tab (sekarang Unlimited tabs, 0 ms instant switch, 100% Full V8 JIT + Bytecode Cache + Full HW GPU + single-renderer reuse + 20+ fitur bloat dimatikan + selective infra trim + EcoQoS minimize). Halaman `beyondcraft://performance` disederhanakan menjadi **Task Manager & Memory** yang bersih.
+  2. **Perbaikan Tuntas Bug Search Engine (DuckDuckGo / Bing / Brave / Google) (`omnibox.rs`, `commands.rs`, `state.rs`, `ChromeTop.tsx`, `ChromeOverlay.tsx`, `NewTabPage.tsx`, `SettingsPage.tsx`):** Menghapus hardcode `https://www.google.com/search?q=` dan `"Google Search"` pada `get_omnibox_suggestions`, menambahkan `fetch_search_suggestions` sesuai engine pilihan (`duckduckgo.com/ac`, `api.bing.com`, `search.brave.com`, `suggestqueries.google.com`), mewarisi `default_search_engine` profil utama secara read-only di mode Incognito, menyinkronkan perubahan settings ke seluruh jendela aktif, serta mengganti seluruh placeholder/label UI agar dinamis mengikuti mesin pencari terpilih.
+  3. **9 Perbaikan Bug UI/UX:** Live sync bookmark/Star/Speed Dial via event `beyondcraft://bookmarks-updated`, fokus instan address bar `Ctrl+L` via `beyondcraft://focus-omnibox` + `top_wv.set_focus()`, menghapus re-layout berulang pada setiap ketikan omnibox di `set_overlay`, navigasi keyboard `ArrowUp`/`ArrowDown`/`Enter` di Command Palette, perbaikan tinggi Zen/Vertical top bar (`42px`, tidak lagi terpotong 2px), `.sc-no-scrollbar` agar scrollbar tidak memeras tab strip, judul halaman internal rapi (`Settings`, `Task Manager`, dll.), serta tombol cepat **Library Drawer** (Bookmarks/History/Downloads) di `ChromeTop` & `ChromeSidebar`.
+- **Impact (Verified Live Windows 11 `PrivateWorkingSet` pada `dist\beyondcraft.exe` 11.25 MB — `fullJIT=True, hwGPU=True, codeCache=True`, 0 Sleep, Unlimited Tabs):**
+  - **Idle (NewTab):** **19.8 MB** (7 proses; `exit=0`)
+  - **1 Tab (`google.com`):** **27.1 MB** (7 proses; `exit=0`)
+  - **1 Tab (`github.com`):** **67.0 MB** (7 proses; alami di bawah 70 MB!)
+  - **10 Tab LIVE bersamaan (0 sleeping, 0 ms switch):** **126.2 MB** (8 proses — **~12x–18x lebih ringan dari Chrome**)
+  - **1 Tab (`youtube.com`):** **159.6 MB** (7 proses)
+  - **Live CDP Proof:** Switch ke `duckduckgo` -> `navUrl="https://duckduckgo.com/?q=rust+browser"`, `allDdg=true`, `placeholder="Search DuckDuckGo or enter URL (!yt, !gh, !ddg)"`; `add_bookmark` -> `bmVisible=true` live di Bookmarks Bar; `zen -> vertical -> horizontal` -> `layoutsOk=true, ExitCode=0`.
+  - `C:\CraftbyAlbert\Craft Anything\craft-anything.exe` tetap 100% utuh (SHA-256 `C722BB93E201354A88AE8486DDF26321FDD451E5F20F6D3C462C219035297DB3`).

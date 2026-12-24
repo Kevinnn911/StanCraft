@@ -1,16 +1,16 @@
 // File: apps/beyondcraft/ui/src/surfaces/ChromeTop.tsx
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
+  BookOpen,
   Columns2,
   Cpu,
   Globe,
   Lock,
   Maximize2,
   Minus,
-  Moon,
   PanelLeft,
   Pin,
   Plus,
@@ -27,7 +27,7 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
-import { extractDomain, formatRam, type BeyondCraftApi } from "../lib/tauri";
+import { extractDomain, formatRam, searchEngineLabel, type BeyondCraftApi } from "../lib/tauri";
 import type { Bookmark, BrowserWindowSnapshot, LayoutMode } from "../types/browser";
 import beyondcraftIcon from "../assets/beyondcraft-icon.png";
 
@@ -80,6 +80,7 @@ export function ChromeTop({ snapshot, bookmarks, api }: ChromeTopProps): JSX.Ele
 
   const [omniboxText, setOmniboxText] = useState(activeTab?.url ?? "");
   const [editing, setEditing] = useState(false);
+  const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!editing) {
@@ -89,24 +90,35 @@ export function ChromeTop({ snapshot, bookmarks, api }: ChromeTopProps): JSX.Ele
     }
   }, [activeTab?.id, activeTab?.url, editing]);
 
+  useEffect(() => {
+    let active = true;
+    let unlisten: (() => void) | null = null;
+    void api
+      .onFocusOmnibox((targetWinId) => {
+        if (!active || (targetWinId && targetWinId !== snapshot.window_id)) {
+          return;
+        }
+        setEditing(true);
+        window.setTimeout(() => {
+          inputRef.current?.focus();
+          inputRef.current?.select();
+        }, 0);
+      })
+      .then((fn) => {
+        unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, [api, snapshot.window_id]);
+
   const isBookmarked = Boolean(
     activeTab?.url && bookmarks.some((b) => !b.is_folder && b.url === activeTab.url),
   );
   const isHttps = Boolean(activeTab?.url.startsWith("https://"));
-  const totalRamMb = snapshot.memory.total_memory_bytes / (1024 * 1024);
-  const ramBudgetMb = snapshot.max_ram_budget_mb;
-  const ramPct = ramBudgetMb > 0 ? Math.min(100, (totalRamMb / ramBudgetMb) * 100) : 0;
-  const ramDotClass =
-    ramBudgetMb === 0
-      ? "bg-sc-ok"
-      : ramPct >= 92
-        ? "bg-sc-warn"
-        : ramPct >= 75
-          ? "bg-sc-warn"
-          : "bg-sc-ok";
-  const maxTabs = snapshot.max_tabs_per_window;
-  const tabCount = snapshot.tabs.length;
-  const tabNearLimit = maxTabs > 0 && tabCount >= maxTabs - 1;
+  const engineName = searchEngineLabel(snapshot.default_search_engine);
   const nextLayoutMode: LayoutMode =
     snapshot.layout_mode === "horizontal"
       ? "vertical"
@@ -178,7 +190,7 @@ export function ChromeTop({ snapshot, bookmarks, api }: ChromeTopProps): JSX.Ele
   );
 
   return (
-    <div className="flex h-full flex-col justify-between border-b border-sc-border bg-sc-bg text-sc-fg select-none">
+    <div className="flex h-full flex-col justify-start border-b border-sc-border bg-sc-bg text-sc-fg select-none">
       {/* Row 1: Horizontal Tab Strip (Classic Chrome Default) */}
       {snapshot.layout_mode === "horizontal" ? (
         <div
@@ -187,7 +199,7 @@ export function ChromeTop({ snapshot, bookmarks, api }: ChromeTopProps): JSX.Ele
               void api.windowStartDragging(snapshot.window_id);
             }
           }}
-          className="flex h-9 items-center gap-1 border-b border-sc-border bg-sc-bg px-2"
+          className="flex h-9 shrink-0 items-center gap-1 border-b border-sc-border bg-sc-bg px-2"
         >
           <div className="mr-1 flex shrink-0 items-center gap-1.5">
             <img
@@ -202,7 +214,7 @@ export function ChromeTop({ snapshot, bookmarks, api }: ChromeTopProps): JSX.Ele
             ) : null}
           </div>
 
-          <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+          <div className="sc-no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
             {workspaceTabs.map((tab) => {
               const isActive = tab.id === snapshot.active_tab_id;
               const isSplit = tab.id === snapshot.split_tab_id;
@@ -224,7 +236,7 @@ export function ChromeTop({ snapshot, bookmarks, api }: ChromeTopProps): JSX.Ele
                       : isSplit
                         ? "border-sc-border-strong/60 bg-sc-hover text-sc-fg"
                         : "border-transparent bg-transparent text-sc-fg-secondary hover:bg-sc-hover/80 hover:text-sc-fg"
-                  } ${tab.is_hibernated ? "opacity-65" : ""}`}
+                  }`}
                 >
                   {isActive ? (
                     <span className="pointer-events-none absolute inset-x-2.5 top-0 h-[1.5px] rounded-full bg-sc-fg/80" />
@@ -235,14 +247,6 @@ export function ChromeTop({ snapshot, bookmarks, api }: ChromeTopProps): JSX.Ele
                   ) : null}
                   {!tab.is_pinned ? (
                     <span className="min-w-0 flex-1 truncate">{tab.title || "New Tab"}</span>
-                  ) : null}
-                  {tab.is_hibernated ? (
-                    <span
-                      title="Tab hibernated (saving RAM)"
-                      className="shrink-0 font-mono text-2xs text-sc-warn"
-                    >
-                      zZ
-                    </span>
                   ) : null}
                   {tab.is_audible ? (
                     <button
@@ -259,19 +263,6 @@ export function ChromeTop({ snapshot, bookmarks, api }: ChromeTopProps): JSX.Ele
                       ) : (
                         <Volume2 className="h-3 w-3 text-sc-fg" />
                       )}
-                    </button>
-                  ) : null}
-                  {!isActive && !tab.is_hibernated && !tab.is_pinned ? (
-                    <button
-                      type="button"
-                      title="Hibernate tab to save RAM"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        void api.hibernateTab(tab.id);
-                      }}
-                      className="hidden rounded p-0.5 text-sc-fg-muted hover:bg-sc-active hover:text-sc-fg group-hover:inline-flex"
-                    >
-                      <Moon className="h-2.5 w-2.5" />
                     </button>
                   ) : null}
                   {!tab.is_pinned ? (
@@ -293,39 +284,26 @@ export function ChromeTop({ snapshot, bookmarks, api }: ChromeTopProps): JSX.Ele
 
             <button
               type="button"
-              title={maxTabs > 0 ? `New Tab (${tabCount}/${maxTabs}, Ctrl+T)` : "New Tab (Ctrl+T)"}
+              title="New Tab (Ctrl+T)"
               onClick={() => void api.openTab({ windowId: snapshot.window_id })}
               className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-sc-fg-secondary transition-colors hover:bg-sc-hover hover:text-sc-fg"
             >
               <Plus className="h-3.5 w-3.5" />
             </button>
-
-            {maxTabs > 0 ? (
-              <span
-                title={`Tab budget: ${tabCount} of ${maxTabs} tabs`}
-                className={`ml-0.5 shrink-0 rounded border px-1.5 py-0.5 font-mono text-2xs ${
-                  tabNearLimit
-                    ? "border-sc-warn/50 bg-sc-surface text-sc-warn"
-                    : "border-sc-border bg-sc-bg text-sc-fg-muted"
-                }`}
-              >
-                {tabCount}/{maxTabs}
-              </span>
-            ) : null}
           </div>
 
           {windowControls}
         </div>
       ) : null}
 
-      {/* Row 2: Navigation Bar + Smart Omnibox + Beyonder Controls */}
+      {/* Row 2: Navigation Bar + Smart Omnibox + Controls */}
       <div
         onMouseDown={(e) => {
           if (e.target === e.currentTarget && snapshot.layout_mode !== "horizontal") {
             void api.windowStartDragging(snapshot.window_id);
           }
         }}
-        className="relative flex h-10 items-center gap-1.5 bg-sc-surface px-2"
+        className="relative flex h-10 shrink-0 items-center gap-1.5 bg-sc-surface px-2"
       >
         {activeTab?.is_loading ? (
           <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] overflow-hidden bg-sc-border/40">
@@ -381,10 +359,11 @@ export function ChromeTop({ snapshot, bookmarks, api }: ChromeTopProps): JSX.Ele
               <Search className="h-3 w-3 shrink-0 text-sc-fg-muted" />
             )}
             <input
+              ref={inputRef}
               type="text"
               aria-label="Address bar"
               value={omniboxText}
-              placeholder="Search Google or enter URL (!yt, !gh, beyondcraft://...)"
+              placeholder={`Search ${engineName} or enter URL (!yt, !gh, !ddg)`}
               onFocus={(e) => {
                 setEditing(true);
                 e.currentTarget.select();
@@ -472,11 +451,25 @@ export function ChromeTop({ snapshot, bookmarks, api }: ChromeTopProps): JSX.Ele
 
           <button
             type="button"
-            title={
-              ramBudgetMb > 0
-                ? `Live RAM Governor: ${formatRam(snapshot.memory.total_memory_bytes)} / ${ramBudgetMb} MB hard cap`
-                : "Live RAM & Tab Hibernation HUD"
+            title="Toggle Library Drawer (Bookmarks / History / Downloads)"
+            onClick={() =>
+              void api.setSidebarDrawer(
+                snapshot.window_id,
+                snapshot.drawer === "none" ? "bookmarks" : "none",
+              )
             }
+            className={`flex h-7 w-7 items-center justify-center rounded transition-colors ${
+              snapshot.drawer !== "none"
+                ? "bg-sc-active text-sc-fg"
+                : "text-sc-fg-secondary hover:bg-sc-hover hover:text-sc-fg"
+            }`}
+          >
+            <BookOpen className="h-3.5 w-3.5" />
+          </button>
+
+          <button
+            type="button"
+            title="Task Manager & Live Memory"
             onClick={() =>
               void api.setOverlay(
                 snapshot.window_id,
@@ -485,13 +478,9 @@ export function ChromeTop({ snapshot, bookmarks, api }: ChromeTopProps): JSX.Ele
             }
             className="flex h-7 items-center gap-1.5 rounded-md border border-sc-border bg-sc-bg px-2 font-mono text-2xs text-sc-fg-secondary transition-colors hover:border-sc-border-strong hover:text-sc-fg"
           >
-            <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${ramDotClass}`} />
+            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-sc-ok" />
             <Cpu className="h-3 w-3 shrink-0" />
-            <span>
-              {ramBudgetMb > 0
-                ? `${formatRam(snapshot.memory.total_memory_bytes)} / ${ramBudgetMb} MB`
-                : formatRam(snapshot.memory.total_memory_bytes)}
-            </span>
+            <span>{formatRam(snapshot.memory.total_memory_bytes)}</span>
           </button>
 
           <button
@@ -529,8 +518,8 @@ export function ChromeTop({ snapshot, bookmarks, api }: ChromeTopProps): JSX.Ele
 
       {/* Row 3: Bookmarks Bar */}
       {snapshot.show_bookmarks_bar && snapshot.layout_mode !== "zen" ? (
-        <div className="flex h-7 items-center justify-between border-t border-sc-border bg-sc-bg px-2.5 text-2xs">
-          <div className="flex min-w-0 items-center gap-1 overflow-x-auto">
+        <div className="flex h-7 shrink-0 items-center justify-between border-t border-sc-border bg-sc-bg px-2.5 text-2xs">
+          <div className="sc-no-scrollbar flex min-w-0 items-center gap-1 overflow-x-auto">
             {snapshot.notice ? (
               <div className="flex items-center gap-2 rounded border border-sc-border-strong bg-sc-surface px-2 py-0.5 font-mono text-2xs text-sc-fg">
                 <span className="truncate">{snapshot.notice}</span>
@@ -580,24 +569,48 @@ export function ChromeTop({ snapshot, bookmarks, api }: ChromeTopProps): JSX.Ele
               onClick={() =>
                 void api.openTab({
                   windowId: snapshot.window_id,
-                  url: "beyondcraft://extensions",
+                  url: "beyondcraft://bookmarks",
                 })
               }
               className="rounded px-1.5 py-0.5 hover:bg-sc-hover hover:text-sc-fg"
             >
-              Extensions
+              Bookmarks
             </button>
             <button
               type="button"
               onClick={() =>
                 void api.openTab({
                   windowId: snapshot.window_id,
-                  url: "beyondcraft://performance",
+                  url: "beyondcraft://history",
                 })
               }
               className="rounded px-1.5 py-0.5 hover:bg-sc-hover hover:text-sc-fg"
             >
-              RAM HUD
+              History
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                void api.openTab({
+                  windowId: snapshot.window_id,
+                  url: "beyondcraft://downloads",
+                })
+              }
+              className="rounded px-1.5 py-0.5 hover:bg-sc-hover hover:text-sc-fg"
+            >
+              Downloads
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                void api.openTab({
+                  windowId: snapshot.window_id,
+                  url: "beyondcraft://extensions",
+                })
+              }
+              className="rounded px-1.5 py-0.5 hover:bg-sc-hover hover:text-sc-fg"
+            >
+              Extensions
             </button>
           </div>
         </div>

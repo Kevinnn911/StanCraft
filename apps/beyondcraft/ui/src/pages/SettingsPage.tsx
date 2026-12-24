@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { Download, RefreshCw, Shield } from "lucide-react";
 import { Badge, Button, Card, Input, Toggle, type ThemeMode } from "@stancraft/ui";
-import type { BeyondCraftApi } from "../lib/tauri";
+import { searchEngineLabel, type BeyondCraftApi } from "../lib/tauri";
 import type { BrowserWindowSnapshot, DetectedBrowserProfile } from "../types/browser";
 
 const SEARCH_ENGINES = [
@@ -113,19 +113,23 @@ export function SettingsPage({
 
         {/* Search & Omnibox */}
         <Card className="space-y-4 p-4">
-          <div className="text-xs font-semibold">Search Engine & Omnibox</div>
+          <div className="flex items-center justify-between">
+            <div className="text-xs font-semibold">Search Engine & Omnibox</div>
+            <Badge tone="ok">Active: {searchEngineLabel(snapshot.default_search_engine)}</Badge>
+          </div>
           <div className="flex flex-wrap gap-2">
             {SEARCH_ENGINES.map((eng) => (
               <button
                 key={eng.id}
                 type="button"
-                onClick={() =>
-                  void api.updateBrowserSettings({
+                onClick={async () => {
+                  await api.updateBrowserSettings({
                     windowId: snapshot.window_id,
                     defaultSearchEngine: eng.id,
-                  })
-                }
-                className={`rounded border px-3 py-1.5 text-xs ${
+                  });
+                  setStatus(`Default search engine set to ${eng.label}.`);
+                }}
+                className={`rounded border px-3 py-1.5 text-xs transition-colors ${
                   snapshot.default_search_engine === eng.id
                     ? "border-sc-accent-bg bg-sc-accent-bg font-medium text-sc-accent-fg"
                     : "border-sc-border bg-sc-bg text-sc-fg-secondary hover:border-sc-border-strong"
@@ -138,9 +142,11 @@ export function SettingsPage({
 
           <div className="flex items-center justify-between border-t border-sc-border pt-3">
             <div>
-              <div className="text-xs font-medium">Live Google Autocomplete Suggestions</div>
+              <div className="text-xs font-medium">
+                Live {searchEngineLabel(snapshot.default_search_engine)} Autocomplete Suggestions
+              </div>
               <div className="text-2xs text-sc-fg-muted">
-                Disable for strict zero-network omnibox privacy (local history & bookmarks only).
+                Fetches search suggestions from your selected search engine. Disable for local-only omnibox privacy.
               </div>
             </div>
             <Toggle
@@ -151,7 +157,7 @@ export function SettingsPage({
                   googleSuggestEnabled: val,
                 })
               }
-              label="Google Autocomplete Suggestions"
+              label="Live Search Autocomplete Suggestions"
             />
           </div>
         </Card>

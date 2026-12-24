@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
-use tauri::{AppHandle, Manager, Runtime, Webview, WebviewBuilder};
+use tauri::{AppHandle, Emitter, Manager, Runtime, Webview, WebviewBuilder};
 use uuid::Uuid;
 
 pub const CLEAN_CHROMIUM_USER_AGENT: &str =
@@ -690,11 +690,14 @@ fn handle_webview_shortcut(
         "focus_omnibox" => {
             if let Ok(mut wins) = state.windows.lock() {
                 if let Some(w) = wins.get_mut(window_id) {
-                    w.overlay = OverlayKind::Omnibox;
+                    w.overlay = OverlayKind::None;
                 }
             }
             state.sync_window_layout(app, window_id);
-            state.emit_window_state(app, window_id);
+            if let Some(top_wv) = app.get_webview(&format!("{window_id}-top")) {
+                let _ = top_wv.set_focus();
+            }
+            let _ = app.emit("beyondcraft://focus-omnibox", window_id);
         }
         "open_command_palette" => {
             if let Ok(mut wins) = state.windows.lock() {
@@ -781,6 +784,7 @@ fn handle_webview_shortcut(
             if let Some((title, url)) = info {
                 if !BrowserState::is_internal_url(&url) {
                     let _ = state.db.add_bookmark(None, &title, Some(&url), false, true);
+                    let _ = app.emit("beyondcraft://bookmarks-updated", ());
                     state.emit_window_state(app, window_id);
                 }
             }
@@ -844,7 +848,6 @@ pub fn attach_tab_com_hooks(
 ) {
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
-    use tauri::Emitter;
     use webview2_com::Microsoft::Web::WebView2::Win32::{
         ICoreWebView2_15, ICoreWebView2_2, ICoreWebView2_4, ICoreWebView2_8,
         COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED, COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED,

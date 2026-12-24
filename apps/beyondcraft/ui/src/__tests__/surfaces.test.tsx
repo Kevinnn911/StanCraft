@@ -88,12 +88,12 @@ function makeSnapshot(overrides: Partial<BrowserWindowSnapshot> = {}): BrowserWi
       governor_active: true,
     },
     default_search_engine: "google",
-    hibernation_timeout_secs: 30,
+    hibernation_timeout_secs: 0,
     google_suggest_enabled: true,
-    memory_profile: "ultra_lite",
-    eco_mode: true,
-    max_tabs_per_window: 10,
-    max_ram_budget_mb: 70,
+    memory_profile: "turbo_lite",
+    eco_mode: false,
+    max_tabs_per_window: 0,
+    max_ram_budget_mb: 0,
     notice: null,
     ...overrides,
   };
@@ -104,6 +104,8 @@ function makeMockApi(): BeyondCraftApi {
     getWindowSnapshot: vi.fn().mockResolvedValue(makeSnapshot()),
     onStateUpdated: vi.fn().mockResolvedValue(() => {}),
     onDownloadsUpdated: vi.fn().mockResolvedValue(() => {}),
+    onBookmarksUpdated: vi.fn().mockResolvedValue(() => {}),
+    onFocusOmnibox: vi.fn().mockResolvedValue(() => {}),
     openTab: vi.fn().mockResolvedValue("tab-3"),
     activateTab: vi.fn().mockResolvedValue(undefined),
     closeTab: vi.fn().mockResolvedValue(undefined),
@@ -174,22 +176,27 @@ function makeMockApi(): BeyondCraftApi {
 }
 
 describe("BeyondCraft Adaptive Surfaces", () => {
-  it("ChromeTop renders horizontal tabs, hibernated zZ badge, shield counter, RAM pill, and toggles vertical layout", () => {
+  it("ChromeTop renders horizontal tabs, shield counter, clean RAM pill, dynamic search engine placeholder, and toggles vertical layout", () => {
     const api = makeMockApi();
-    render(<ChromeTop snapshot={makeSnapshot()} bookmarks={[]} api={api} />);
+    render(
+      <ChromeTop
+        snapshot={makeSnapshot({ default_search_engine: "duckduckgo" })}
+        bookmarks={[]}
+        api={api}
+      />,
+    );
 
     expect(screen.getByText("Google")).toBeInTheDocument();
     expect(screen.getByText("GitHub")).toBeInTheDocument();
-    expect(screen.getByText("zZ")).toBeInTheDocument();
     expect(screen.getByText("14")).toBeInTheDocument();
-    expect(screen.getByText("52 MB / 70 MB")).toBeInTheDocument();
-    expect(screen.getByText("2/10")).toBeInTheDocument();
+    expect(screen.getByText("52 MB")).toBeInTheDocument();
+    expect(screen.getByPlaceholderText(/Search DuckDuckGo or enter URL/i)).toBeInTheDocument();
 
     fireEvent.click(screen.getByTitle("Switch to Vertical Sidebar Tabs"));
     expect(api.setLayoutMode).toHaveBeenCalledWith("win-1", "vertical");
   });
 
-  it("ChromeSidebar renders workspaces and vertical tab list with hibernate button", () => {
+  it("ChromeSidebar renders workspaces and vertical tab list without sleep clutter", () => {
     const api = makeMockApi();
     render(
       <ChromeSidebar
@@ -203,16 +210,35 @@ describe("BeyondCraft Adaptive Surfaces", () => {
 
     expect(screen.getByText("Main")).toBeInTheDocument();
     expect(screen.getByText("Work")).toBeInTheDocument();
+    expect(screen.queryByText(/Hibernate Idle Tabs/i)).not.toBeInTheDocument();
     fireEvent.click(screen.getByText("Work"));
     expect(api.switchWorkspace).toHaveBeenCalledWith("win-1", "work");
   });
 
-  it("ChromeOverlay renders Command Palette and Find bar without clipping", () => {
+  it("ChromeOverlay renders Command Palette with keyboard navigation, dynamic DuckDuckGo omnibox text, and Find bar", () => {
     const api = makeMockApi();
     const { rerender } = render(
-      <ChromeOverlay snapshot={makeSnapshot({ overlay: "command_palette" })} api={api} />,
+      <ChromeOverlay
+        snapshot={makeSnapshot({ overlay: "command_palette" })}
+        api={api}
+      />,
     );
-    expect(screen.getByPlaceholderText(/Search tabs, commands, or navigate/i)).toBeInTheDocument();
+    const paletteInput = screen.getByPlaceholderText(/Search tabs, commands, or navigate/i);
+    fireEvent.keyDown(paletteInput, { key: "ArrowDown" });
+    fireEvent.keyDown(paletteInput, { key: "Enter" });
+    expect(api.newBrowserWindow).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <ChromeOverlay
+        snapshot={makeSnapshot({
+          overlay: "omnibox",
+          omnibox_query: "rust",
+          default_search_engine: "duckduckgo",
+        })}
+        api={api}
+      />,
+    );
+    expect(screen.getByText(/search DuckDuckGo/i)).toBeInTheDocument();
 
     rerender(<ChromeOverlay snapshot={makeSnapshot({ overlay: "find" })} api={api} />);
     expect(screen.getByPlaceholderText("Find in page...")).toBeInTheDocument();

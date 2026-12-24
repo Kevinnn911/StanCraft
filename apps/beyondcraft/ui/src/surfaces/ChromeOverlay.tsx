@@ -6,7 +6,6 @@ import {
   ChevronUp,
   Cpu,
   Globe,
-  Moon,
   Plus,
   Puzzle,
   Search,
@@ -15,7 +14,7 @@ import {
   X,
 } from "lucide-react";
 import { Badge, Button, Input, Kbd, Toggle } from "@stancraft/ui";
-import { extractDomain, formatRam, type BeyondCraftApi } from "../lib/tauri";
+import { extractDomain, formatRam, searchEngineLabel, type BeyondCraftApi } from "../lib/tauri";
 import type {
   BrowserWindowSnapshot,
   ExtensionManifestSummary,
@@ -83,6 +82,7 @@ export function ChromeOverlay({ snapshot, api }: ChromeOverlayProps): JSX.Elemen
   );
   const currentDomain = activeTab ? extractDomain(activeTab.url) : "";
   const domainAllowed = Boolean(currentDomain && allowlist.includes(currentDomain));
+  const engineName = searchEngineLabel(snapshot.default_search_engine);
 
   const paletteCommands = useMemo(() => {
     const base: { id: string; label: string; shortcut?: string; run: () => void }[] = [
@@ -128,9 +128,24 @@ export function ChromeOverlay({ snapshot, api }: ChromeOverlayProps): JSX.Elemen
         run: () => void api.toggleSplitView(snapshot.window_id),
       },
       {
-        id: "cmd-hibernate-all",
-        label: "Hibernate All Idle Tabs (Free RAM)",
-        run: () => void api.hibernateAllIdleTabs(),
+        id: "cmd-bookmarks",
+        label: "Open Bookmarks (beyondcraft://bookmarks)",
+        run: () =>
+          void api.openTab({ windowId: snapshot.window_id, url: "beyondcraft://bookmarks" }),
+      },
+      {
+        id: "cmd-history",
+        label: "Open History (beyondcraft://history)",
+        shortcut: "Ctrl+H",
+        run: () =>
+          void api.openTab({ windowId: snapshot.window_id, url: "beyondcraft://history" }),
+      },
+      {
+        id: "cmd-downloads",
+        label: "Open Downloads (beyondcraft://downloads)",
+        shortcut: "Ctrl+J",
+        run: () =>
+          void api.openTab({ windowId: snapshot.window_id, url: "beyondcraft://downloads" }),
       },
       {
         id: "cmd-ext",
@@ -140,7 +155,7 @@ export function ChromeOverlay({ snapshot, api }: ChromeOverlayProps): JSX.Elemen
       },
       {
         id: "cmd-perf",
-        label: "Open Performance & RAM Manager (beyondcraft://performance)",
+        label: "Open Task Manager & Memory (beyondcraft://performance)",
         run: () =>
           void api.openTab({ windowId: snapshot.window_id, url: "beyondcraft://performance" }),
       },
@@ -153,13 +168,16 @@ export function ChromeOverlay({ snapshot, api }: ChromeOverlayProps): JSX.Elemen
       ...snapshot.tabs.map((t) => ({
         id: `tab-${t.id}`,
         label: `Switch Tab: ${t.title}`,
-        shortcut: t.is_hibernated ? "zZ" : undefined,
         run: () => void api.activateTab(snapshot.window_id, t.id),
       })),
     ];
     const q = query.trim().toLowerCase();
     return q ? base.filter((item) => item.label.toLowerCase().includes(q)) : base;
   }, [api, snapshot, query]);
+
+  useEffect(() => {
+    setActiveIndex(0);
+  }, [query, snapshot.overlay]);
 
   if (snapshot.overlay === "none") {
     return null;
@@ -168,19 +186,21 @@ export function ChromeOverlay({ snapshot, api }: ChromeOverlayProps): JSX.Elemen
   return (
     <div
       onClick={closeOverlay}
-      className="flex h-full w-full items-start justify-center bg-sc-bg p-4 text-sc-fg"
+      className="sc-dot-grid flex h-full w-full items-start justify-center bg-sc-bg p-4 text-sc-fg"
     >
       {/* 1. OMNIBOX SUGGESTIONS DROPDOWN (typing focus stays in ChromeTop) */}
       {snapshot.overlay === "omnibox" ? (
         <div
           onClick={(e) => e.stopPropagation()}
-          className="w-full max-w-2xl overflow-hidden rounded-md border border-sc-border-strong bg-sc-surface shadow-2xl"
+          className="w-full max-w-2xl overflow-hidden rounded-lg border border-sc-border-strong bg-sc-surface shadow-2xl"
         >
           <div className="flex items-center justify-between gap-2 border-b border-sc-border px-3 py-2">
             <div className="flex min-w-0 items-center gap-2">
               <Search className="h-3.5 w-3.5 shrink-0 text-sc-fg-muted" />
               <span className="truncate font-mono text-xs text-sc-fg">
-                {query.trim() ? query : "Type in the address bar to search Google or enter a URL..."}
+                {query.trim()
+                  ? query
+                  : `Type in the address bar to search ${engineName} or enter a URL...`}
               </span>
             </div>
             <div className="flex shrink-0 items-center gap-1.5">
@@ -198,7 +218,7 @@ export function ChromeOverlay({ snapshot, api }: ChromeOverlayProps): JSX.Elemen
           <div className="max-h-80 overflow-y-auto py-1">
             {suggestions.length === 0 ? (
               <div className="px-4 py-3 text-xs text-sc-fg-muted">
-                Press Enter in the address bar to search Google for &ldquo;{query}&rdquo;
+                Press Enter in the address bar to search {engineName} for &ldquo;{query}&rdquo;
               </div>
             ) : (
               suggestions.map((s, idx) => (
@@ -213,7 +233,7 @@ export function ChromeOverlay({ snapshot, api }: ChromeOverlayProps): JSX.Elemen
                       input: s.url,
                     })
                   }
-                  className={`flex w-full items-center justify-between px-3 py-2 text-left text-xs ${
+                  className={`flex w-full items-center justify-between px-3 py-2 text-left text-xs transition-colors ${
                     idx === activeIndex
                       ? "bg-sc-active text-sc-fg"
                       : "text-sc-fg-secondary hover:bg-sc-hover"
@@ -238,7 +258,7 @@ export function ChromeOverlay({ snapshot, api }: ChromeOverlayProps): JSX.Elemen
       {snapshot.overlay === "command_palette" ? (
         <div
           onClick={(e) => e.stopPropagation()}
-          className="mt-8 w-full max-w-xl overflow-hidden rounded-md border border-sc-border-strong bg-sc-surface shadow-2xl"
+          className="mt-8 w-full max-w-xl overflow-hidden rounded-lg border border-sc-border-strong bg-sc-surface shadow-2xl"
         >
           <div className="flex items-center gap-2 border-b border-sc-border px-3 py-2.5">
             <Search className="h-4 w-4 text-sc-fg-muted" />
@@ -247,21 +267,40 @@ export function ChromeOverlay({ snapshot, api }: ChromeOverlayProps): JSX.Elemen
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "ArrowDown" && paletteCommands.length > 0) {
+                  e.preventDefault();
+                  setActiveIndex((prev) => (prev + 1) % paletteCommands.length);
+                } else if (e.key === "ArrowUp" && paletteCommands.length > 0) {
+                  e.preventDefault();
+                  setActiveIndex((prev) => (prev - 1 + paletteCommands.length) % paletteCommands.length);
+                } else if (e.key === "Enter" && paletteCommands.length > 0) {
+                  e.preventDefault();
+                  const chosen = paletteCommands[activeIndex] ?? paletteCommands[0];
+                  chosen?.run();
+                  closeOverlay();
+                }
+              }}
               placeholder="Search tabs, commands, or navigate..."
               className="w-full bg-transparent text-xs text-sc-fg placeholder:text-sc-fg-muted focus:outline-none"
             />
             <Kbd>Esc</Kbd>
           </div>
           <div className="max-h-80 overflow-y-auto py-1">
-            {paletteCommands.map((cmd) => (
+            {paletteCommands.map((cmd, idx) => (
               <button
                 key={cmd.id}
                 type="button"
+                onMouseEnter={() => setActiveIndex(idx)}
                 onClick={() => {
                   cmd.run();
                   closeOverlay();
                 }}
-                className="flex w-full items-center justify-between px-3 py-2 text-left text-xs text-sc-fg-secondary hover:bg-sc-active hover:text-sc-fg"
+                className={`flex w-full items-center justify-between px-3 py-2 text-left text-xs transition-colors ${
+                  idx === activeIndex
+                    ? "bg-sc-active text-sc-fg"
+                    : "text-sc-fg-secondary hover:bg-sc-hover hover:text-sc-fg"
+                }`}
               >
                 <span className="truncate">{cmd.label}</span>
                 {cmd.shortcut ? <Kbd>{cmd.shortcut}</Kbd> : null}
@@ -378,86 +417,71 @@ export function ChromeOverlay({ snapshot, api }: ChromeOverlayProps): JSX.Elemen
         </div>
       ) : null}
 
-      {/* 5. PERFORMANCE / RAM HUD */}
+      {/* 5. TASK MANAGER / LIVE MEMORY HUD */}
       {snapshot.overlay === "performance" ? (
         <div
           onClick={(e) => e.stopPropagation()}
-          className="ml-auto w-80 space-y-3 rounded-md border border-sc-border-strong bg-sc-surface p-4 shadow-2xl"
+          className="ml-auto w-80 space-y-3 rounded-lg border border-sc-border-strong bg-sc-surface p-4 shadow-2xl"
         >
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <Cpu className="h-4 w-4 text-sc-fg" />
-              <span className="text-xs font-semibold">Live Memory & Hibernation</span>
+              <span className="text-xs font-semibold">Live Memory</span>
             </div>
             <div className="flex items-center gap-1.5">
-              <Badge tone="neutral">
-                {snapshot.memory_profile === "turbo_lite"
-                  ? "Turbo Lite"
-                  : snapshot.memory_profile === "ultra_lite"
-                    ? "Strict 70 MB"
-                    : snapshot.memory_profile === "eco_cpu"
-                      ? "Eco CPU"
-                      : snapshot.memory_profile === "balanced"
-                        ? "Balanced"
-                        : "Performance"}
-              </Badge>
-              <Badge tone="ok">
-                {snapshot.max_ram_budget_mb > 0
-                  ? `${formatRam(snapshot.memory.total_memory_bytes)} / ${snapshot.max_ram_budget_mb} MB`
-                  : formatRam(snapshot.memory.total_memory_bytes)}
-              </Badge>
+              <Badge tone="ok">{formatRam(snapshot.memory.total_memory_bytes)}</Badge>
+              <button
+                type="button"
+                aria-label="Close memory panel"
+                onClick={closeOverlay}
+                className="rounded p-0.5 text-sc-fg-muted hover:bg-sc-hover hover:text-sc-fg"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
             </div>
           </div>
 
           <div className="grid grid-cols-2 gap-2 font-mono text-2xs">
             <div className="rounded border border-sc-border bg-sc-bg p-2">
-              <div className="text-sc-fg-muted">Active / Sleep</div>
+              <div className="text-sc-fg-muted">Open Tabs</div>
               <div className="mt-0.5 text-xs font-semibold text-sc-fg">
-                {snapshot.memory.active_tabs} / {snapshot.memory.hibernated_tabs}
+                {snapshot.memory.total_tabs}
               </div>
             </div>
             <div className="rounded border border-sc-border bg-sc-bg p-2">
-              <div className="text-sc-fg-muted">Est. RAM Saved</div>
-              <div className="mt-0.5 text-xs font-semibold text-sc-ok">
-                ~{formatRam(snapshot.memory.estimated_saved_bytes)}
+              <div className="text-sc-fg-muted">Host / WebView2</div>
+              <div className="mt-0.5 text-xs font-semibold text-sc-fg">
+                {formatRam(snapshot.memory.host_memory_bytes)} /{" "}
+                {formatRam(snapshot.memory.webview_memory_bytes)}
               </div>
             </div>
           </div>
 
           <div className="flex gap-2">
             <Button
-              variant="primary"
-              size="sm"
-              className="flex-1"
-              onClick={() => void api.hibernateAllIdleTabs()}
-            >
-              <Moon className="h-3.5 w-3.5" />
-              <span>Sleep Idle Tabs</span>
-            </Button>
-            <Button
               variant="secondary"
               size="sm"
+              className="flex-1"
               onClick={() => void api.purgeBrowserRam(snapshot.window_id)}
             >
               <Cpu className="h-3.5 w-3.5" />
-              <span>Purge RAM</span>
+              <span>Optimize Memory</span>
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              className="flex-1"
+              onClick={() => {
+                void api.openTab({
+                  windowId: snapshot.window_id,
+                  url: "beyondcraft://performance",
+                });
+                closeOverlay();
+              }}
+            >
+              Task Manager
             </Button>
           </div>
-
-          <Button
-            variant="secondary"
-            size="xs"
-            className="w-full"
-            onClick={() => {
-              void api.openTab({
-                windowId: snapshot.window_id,
-                url: "beyondcraft://performance",
-              });
-              closeOverlay();
-            }}
-          >
-            Open Full Performance Manager
-          </Button>
         </div>
       ) : null}
 
