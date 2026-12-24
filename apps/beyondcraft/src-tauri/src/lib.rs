@@ -255,6 +255,8 @@ pub fn run() {
             commands::toggle_bookmarks_bar,
             commands::set_sidebar_drawer,
             commands::set_overlay,
+            commands::sync_omnibox_popup,
+            commands::get_omnibox_popup_state,
             commands::toggle_split_view,
             commands::switch_workspace,
             commands::create_workspace,

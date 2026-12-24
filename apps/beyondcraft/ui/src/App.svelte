@@ -224,9 +224,13 @@
 </script>
 
 {#if !snapshot || !loadedRoute}
-  <div class="flex h-screen items-center justify-center bg-sc-bg font-mono text-xs text-sc-fg-muted">
-    Initializing BeyondCraft...
-  </div>
+  {#if loc.route === "chrome-overlay"}
+    <div class="h-screen w-screen rounded-md border border-sc-border-strong bg-sc-surface"></div>
+  {:else}
+    <div class="flex h-screen items-center justify-center bg-sc-bg font-mono text-xs text-sc-fg-muted">
+      Initializing BeyondCraft...
+    </div>
+  {/if}
 {:else if loadedRoute.kind === "chrome-top"}
   <loadedRoute.comp {snapshot} {bookmarks} {api} />
 {:else if loadedRoute.kind === "chrome-sidebar"}

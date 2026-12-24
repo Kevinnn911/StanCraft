@@ -315,9 +315,47 @@ pub fn focus_webview(webview: &Webview) {
 #[cfg(not(windows))]
 pub fn focus_webview(_webview: &Webview) {}
 
-/// Overlay visibility is coordinated by yielding active tab webviews in `sync_window_layout`,
-/// so we intentionally avoid mutating the top-level OS window z-order via `ParentWindow`.
-pub fn raise_overlay_webview(_webview: &Webview) {}
+/// Ensures the WebView2 child HWND has `WS_CLIPSIBLINGS` so overlapping sibling child
+/// WebView2 surfaces (such as the floating Omnibox dropdown) clip cleanly without artifacts,
+/// and optionally raises the child HWND to `HWND_TOP` without activating/stealing focus.
+#[cfg(windows)]
+pub fn set_webview_clipsiblings(webview: &Webview, raise_to_top: bool) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_STYLE, HWND_TOP, SWP_NOACTIVATE,
+        SWP_NOMOVE, SWP_NOSIZE, WS_CLIPSIBLINGS,
+    };
+
+    let _ = webview.with_webview(move |platform_wv| unsafe {
+        let mut hwnd = HWND::default();
+        if platform_wv.controller().ParentWindow(&mut hwnd).is_ok() && !hwnd.is_invalid() {
+            let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+            let clip_flag = WS_CLIPSIBLINGS.0 as isize;
+            if (style & clip_flag) == 0 {
+                let _ = SetWindowLongPtrW(hwnd, GWL_STYLE, style | clip_flag);
+            }
+            if raise_to_top {
+                let _ = SetWindowPos(
+                    hwnd,
+                    Some(HWND_TOP),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
+            }
+        }
+    });
+}
+
+#[cfg(not(windows))]
+pub fn set_webview_clipsiblings(_webview: &Webview, _raise_to_top: bool) {}
+
+/// Raises the overlay child HWND above sibling tab/top WebView2s without stealing input focus.
+pub fn raise_overlay_webview(webview: &Webview) {
+    set_webview_clipsiblings(webview, true);
+}
 
 /// Strips hidden WebView2 memory hogs (swipe-navigation history screenshot bitmaps, status bar,
 /// and zoom/context bloat on chrome surfaces) via native COM `ICoreWebView2Settings`.

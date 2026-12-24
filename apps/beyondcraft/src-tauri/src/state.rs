@@ -6,13 +6,15 @@ use crate::hibernation::{
     select_hibernation_candidates, set_process_tree_efficiency_mode, trim_infrastructure_processes,
     BrowserMemorySnapshot, HibernationCandidateInput,
 };
-use crate::layout::{compute_window_layout, LayoutMode, SidebarDrawer, WindowLayoutConfig};
+use crate::layout::{compute_window_layout, LayoutMode, LayoutRect, SidebarDrawer, WindowLayoutConfig};
+use crate::omnibox::OmniboxSuggestion;
 use crate::storage::{BrowserDb, SavedTabRecord, UserscriptRecord, WorkspaceRecord};
 use crate::webview_com::{
     apply_lean_webview_settings, attach_tab_com_hooks, build_canonical_env_spec_for_profile,
     capture_tab_scroll_y, configure_webview_builder, focus_webview, raise_overlay_webview,
     resume_tab_webview, set_memory_usage_target_level, set_muted_for_webview,
-    set_webview_visible, set_zoom_for_webview, MemoryProfile, WebViewEnvSpec,
+    set_webview_clipsiblings, set_webview_visible, set_zoom_for_webview, MemoryProfile,
+    WebViewEnvSpec,
 };
 use serde::{Deserialize, Serialize};
 use stancraft_core::config::{load_config, SuiteConfig};
@@ -116,6 +118,9 @@ pub struct WindowRuntime {
     pub drawer: SidebarDrawer,
     pub overlay: OverlayKind,
     pub omnibox_query: String,
+    pub omnibox_rect: Option<LayoutRect>,
+    pub omnibox_active_index: i32,
+    pub omnibox_suggestions: Vec<OmniboxSuggestion>,
     pub notice: Option<String>,
     pub width: f64,
     pub height: f64,
@@ -628,6 +633,18 @@ impl BrowserState {
             let Some(win) = windows.get(window_id) else {
                 return;
             };
+            let modal_overlay_open =
+                !matches!(win.overlay, OverlayKind::None | OverlayKind::Omnibox);
+            let floating_omnibox = if win.overlay == OverlayKind::Omnibox {
+                win.omnibox_rect.or(Some(LayoutRect {
+                    x: (win.width * 0.14).max(120.0),
+                    y: 74.0,
+                    width: (win.width * 0.62).clamp(320.0, 760.0),
+                    height: 228.0,
+                }))
+            } else {
+                None
+            };
             (
                 WindowLayoutConfig {
                     window_width: win.width,
@@ -637,8 +654,8 @@ impl BrowserState {
                     drawer: win.drawer,
                     split_active: win.split_tab_id.is_some(),
                     split_ratio: win.split_ratio,
-                    overlay_open: !matches!(win.overlay, OverlayKind::None | OverlayKind::Omnibox),
-                    omnibox_dropdown_open: win.overlay == OverlayKind::Omnibox,
+                    overlay_open: modal_overlay_open,
+                    omnibox_rect: floating_omnibox,
                 },
                 win.overlay.clone(),
                 win.active_tab_id.clone(),
@@ -653,6 +670,7 @@ impl BrowserState {
         if let Some(top_wv) = app.get_webview(&format!("{window_id}-top")) {
             let _ = top_wv.set_position(LogicalPosition::new(computed.top_bar.x, computed.top_bar.y));
             let _ = top_wv.set_size(LogicalSize::new(computed.top_bar.width, computed.top_bar.height));
+            set_webview_clipsiblings(&top_wv, false);
         }
 
         // 2. Sidebar (lazy-mounted on first use; suspended immediately when hidden to save RAM)
@@ -683,6 +701,7 @@ impl BrowserState {
                 apply_lean_webview_settings(&wv, true);
                 let _ = wv.set_position(LogicalPosition::new(rect.x, rect.y));
                 let _ = wv.set_size(LogicalSize::new(rect.width, rect.height));
+                set_webview_clipsiblings(&wv, false);
                 resume_tab_webview(&wv, true);
             }
         } else if let Some(side_wv) = app.get_webview(&side_label) {
@@ -691,12 +710,12 @@ impl BrowserState {
         }
 
         // 3. Tabs: strict two-pass hide-then-show so inactive Win32 child HWNDs are
-        // hidden via ShowWindow(SW_HIDE) before the active/split tab is shown, preventing
-        // newer background tab HWNDs from intercepting WM_MOUSEWHEEL over earlier tabs.
-        let overlay_open = computed.overlay.is_some();
+        // hidden via ShowWindow(SW_HIDE) before the active/split tab is shown.
+        // For floating Omnibox dropdown, tabs STAY VISIBLE & UNMOVED underneath!
+        let hide_tabs_for_modal = cfg.overlay_open;
         for tid in &tab_order {
-            let is_primary = !overlay_open && active_tab.as_deref() == Some(tid.as_str());
-            let is_secondary = !overlay_open
+            let is_primary = !hide_tabs_for_modal && active_tab.as_deref() == Some(tid.as_str());
+            let is_secondary = !hide_tabs_for_modal
                 && split_tab.as_deref() == Some(tid.as_str())
                 && computed.secondary_content.is_some();
             if !is_primary && !is_secondary {
@@ -706,12 +725,13 @@ impl BrowserState {
                 }
             }
         }
-        if !overlay_open {
+        if !hide_tabs_for_modal {
             if let Some(tid) = active_tab.as_deref() {
                 if let Some(tab_wv) = app.get_webview(tid) {
                     let r = computed.primary_content;
                     let _ = tab_wv.set_position(LogicalPosition::new(r.x, r.y));
                     let _ = tab_wv.set_size(LogicalSize::new(r.width, r.height));
+                    set_webview_clipsiblings(&tab_wv, false);
                     set_memory_usage_target_level(&tab_wv, false);
                     set_webview_visible(&tab_wv, true);
                 }
@@ -721,6 +741,7 @@ impl BrowserState {
                     if let Some(tab_wv) = app.get_webview(tid) {
                         let _ = tab_wv.set_position(LogicalPosition::new(r.x, r.y));
                         let _ = tab_wv.set_size(LogicalSize::new(r.width, r.height));
+                        set_webview_clipsiblings(&tab_wv, false);
                         set_memory_usage_target_level(&tab_wv, false);
                         set_webview_visible(&tab_wv, true);
                     }
@@ -728,9 +749,11 @@ impl BrowserState {
             }
         }
 
-        // 4. Overlay surface (lazy-mounted on first use; suspended immediately when closed to save RAM)
+        // 4. Overlay surface: floating borderless dropdown for Omnibox (focused(false) so it NEVER
+        // steals typing focus from top bar!), or full-viewport modal for CommandPalette/Find/HUDs.
         let ov_label = format!("{window_id}-overlay");
         if let Some(rect) = computed.overlay {
+            let is_omnibox = overlay_kind == OverlayKind::Omnibox;
             let ov_wv = if let Some(existing) = app.get_webview(&ov_label) {
                 Some(existing)
             } else if let Some(win) = app.get_window(window_id) {
@@ -740,7 +763,8 @@ impl BrowserState {
                         WebviewUrl::App(PathBuf::from(format!(
                             "index.html#/chrome-overlay?win={window_id}"
                         ))),
-                    ),
+                    )
+                    .focused(!is_omnibox),
                     &self.env_spec,
                 );
                 win.add_child(
@@ -758,7 +782,7 @@ impl BrowserState {
                 let _ = wv.set_size(LogicalSize::new(rect.width, rect.height));
                 resume_tab_webview(&wv, true);
                 raise_overlay_webview(&wv);
-                if overlay_kind != OverlayKind::Omnibox {
+                if !is_omnibox {
                     let _ = wv.set_focus();
                 }
             }
@@ -850,6 +874,9 @@ impl BrowserState {
                     drawer: SidebarDrawer::None,
                     overlay: OverlayKind::None,
                     omnibox_query: String::new(),
+                    omnibox_rect: None,
+                    omnibox_active_index: -1,
+                    omnibox_suggestions: Vec::new(),
                     notice: None,
                     width,
                     height,

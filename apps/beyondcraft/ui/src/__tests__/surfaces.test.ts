@@ -261,17 +261,21 @@ describe("BeyondCraft Svelte 5 Adaptive Surfaces", () => {
     expect(screen.getByPlaceholderText("Find in page...")).toBeInTheDocument();
   });
 
-  it("ChromeTop renders inline omnibox suggestions without wiping text on snapshot updates and supports Escape", async () => {
+  it("ChromeTop syncs floating omnibox popup without wiping text on snapshot updates and supports Escape", async () => {
     const api = makeMockApi();
+    const syncOmniboxPopup = vi.fn().mockResolvedValue(undefined);
+    api.syncOmniboxPopup = syncOmniboxPopup;
     const { rerender } = render(ChromeTop, {
       props: { snapshot: makeSnapshot(), bookmarks: [], api },
     });
     const input = screen.getByLabelText("Address bar") as HTMLInputElement;
+    expect(input.getAttribute("spellcheck")).toBe("false");
     await fireEvent.focus(input);
     await fireEvent.input(input, { target: { value: "rust lang" } });
     expect(input.value).toBe("rust lang");
-    expect(api.setOverlay).toHaveBeenCalledWith("win-1", "omnibox", "rust lang");
-    expect(screen.getByRole("listbox", { name: "Omnibox suggestions" })).toBeInTheDocument();
+    expect(syncOmniboxPopup).toHaveBeenCalledWith(
+      expect.objectContaining({ window_id: "win-1", open: true, query: "rust lang" }),
+    );
 
     // Even if a background snapshot update arrives while typing, omnibox text MUST stay intact
     await rerender({
@@ -282,6 +286,8 @@ describe("BeyondCraft Svelte 5 Adaptive Surfaces", () => {
     expect(input.value).toBe("rust lang");
 
     await fireEvent.keyDown(input, { key: "Escape" });
-    expect(api.setOverlay).toHaveBeenCalledWith("win-1", "none", "");
+    expect(syncOmniboxPopup).toHaveBeenLastCalledWith(
+      expect.objectContaining({ window_id: "win-1", open: false }),
+    );
   });
 });

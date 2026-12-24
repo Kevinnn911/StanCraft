@@ -216,3 +216,14 @@ Log implementasi resmi proyek **StanCraft Suite Launcher** dan **BeyondCraft Bro
   2. **Native Chromium 159 User-Agent + Debounce Saran (`webview_com.rs`, `omnibox.rs`, `ChromeTop.svelte`):** Menghapus override `CLEAN_CHROMIUM_USER_AGENT` (`Chrome/134.0.0.0`) yang bentrok 25 versi dengan runtime WebView2 Chromium 159 (`Sec-CH-UA` + TLS JA4) serta menambahkan debounce 160ms & ambang minimal 2 karakter pada permintaan saran jarak jauh untuk mencegah pemicuan reCAPTCHA `/sorry/index` Google.
 - **Impact (Verified Live on `dist\beyondcraft.exe`):**
   - `overlayCount=0`, `activeAria=Address bar`, `val=bagaimana`, `inlineListbox=True`, `topHeight=351 -> Esc -> 107`, `nativeUa159=True`, `exitCode=0`.
+
+
+## [DONE] BeyondCraft v2.2 — True Floating Chrome-Style Omnibox Popup (`WS_CLIPSIBLINGS` + `HWND_TOP` + `focused(false)`)
+
+- **Status:** `[DONE]` — Terverifikasi penuh (**73/73 automated tests**, Clippy/svelte-check/ESLint 0 warning, `dist\beyondcraft.exe` 11.27 MB SHA-256 `d5aac6d2af2b6435d4be99c89ea06cbee883bc0357ae7b96fa52bdd93880dc96`, serta verifikasi live Windows 11 + inspeksi visual screenshot `PrintWindow` & CDP lulus 100%)
+- **Feature:**
+  1. **Floating Borderless Omnibox Popup (`webview_com.rs`, `layout.rs`, `state.rs`, `commands.rs`, `lib.rs`):** Menerapkan `set_webview_clipsiblings` (`WS_CLIPSIBLINGS` + `SetWindowPos(HWND_TOP, SWP_NOACTIVATE)`) dan `WebviewBuilder::focused(false)` untuk `{wid}-overlay` mode `Omnibox`, lengkap dengan IPC `sync_omnibox_popup` & `get_omnibox_popup_state` + event `beyondcraft://omnibox-updated`.
+  2. **Pixel-Aligned Exact-Fit Dropdown (`ChromeTop.svelte`, `ChromeOverlay.svelte`, `storage.rs`):** `ChromeTop` mengukur rect exact address bar dan menghitung tinggi presisi (`42 + min(N,6)*44 + 10 px`) sehingga kotak saran mengambang tepat di bawah address bar di atas halaman web tanpa mendorong halaman turun, tanpa ruang gelap kosong kiri/kanan, tanpa baris terpotong separuh, tanpa mencuri fokus, ditambah `spellcheck={false}` & `autocomplete="off"`, serta memfilter URL `google.com/sorry/` agar tidak mencemari history.
+- **Impact (Verified Live & Visual Screenshot on `dist\beyondcraft.exe`):**
+  - `activeAria=Address bar`, `val=rust`, `topH=107`, `spellcheck=false`, `ovW=756, ovH=316, rows=7`, `exitCode=0`.
+  - Halaman aktif (`Task Manager`) tetap diam di tempat di belakang dropdown floating yang sejajar presisi dengan tepi kiri-kanan address bar.

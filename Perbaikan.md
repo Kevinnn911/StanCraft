@@ -163,3 +163,13 @@ Catatan bug, root cause, dan resolusi teknis selama pengembangan dan verifikasi.
   1. Memindahkan dropdown saran omnibox langsung ke dalam `ChromeTop.svelte` (ekspansi kompak `top_bar` `+244px` via `layout.rs` dengan `overlay = None` sehingga halaman web tetap terlihat dan fokus input tidak pernah berpindah), menambahkan penjaga `lastSyncedTabKey` + `prevSnapshotOverlay` agar teks tidak pernah terhapus, serta navigasi keyboard `ArrowUp`/`ArrowDown`/`Enter`/`Escape` langsung dari input.
   2. Memakai User-Agent native Chromium 159 (`user_agent: None`) dan debounce 160ms + minimal 2 karakter untuk remote suggest.
 - **Target Deadline:** 2026-12-24 (Selesai)
+
+
+## 13. [MEDIUM] Inline Omnibox Mendorong Halaman Turun, Ruang Gelap Kiri/Kanan, Baris Terpotong & Garis Spellcheck — RESOLVED
+
+- **Location:** `apps/beyondcraft/src-tauri/src/webview_com.rs`, `layout.rs`, `state.rs`, `commands.rs`, `storage.rs`, `apps/beyondcraft/ui/src/surfaces/ChromeTop.svelte`, `ChromeOverlay.svelte`
+- **Severity:** Medium (Cacat visual layout saat mengetik di address bar)
+- **Status:** RESOLVED & VERIFIED VISUALLY (`PrintWindow` screenshot + CDP: `topH=107`, `activeAria=Address bar`, `ovW=756, ovH=316, rows=7`, `spellcheck=false`)
+- **Root Cause:** Memperluas tinggi `top_bar` secara penuh untuk menampilkan saran omnibox menyebabkan `primary_content` terdorong turun 244px, menyisakan strip gelap penuh di kiri/kanan kotak saran, memotong separuh baris ke-5 pada tinggi statis `244px`, dan atribut `spellcheck` default menampilkan garis merah di bawah kata pendek pada address bar.
+- **Solution:** Mengalihkan dropdown omnibox menjadi child WebView2 floating presisi menggunakan `WebviewBuilder::focused(false)` + Win32 `WS_CLIPSIBLINGS` + `SetWindowPos(HWND_TOP, SWP_NOACTIVATE)` yang diposisikan persis mengikuti `getBoundingClientRect()` address bar dengan tinggi dinamis pas sesuai jumlah baris (`42 + min(N,6)*44 + 10 px`), tanpa menggeser atau menyembunyikan tab aktif di bawahnya, serta menambahkan `spellcheck={false}` + `autocomplete="off"`.
+- **Target Deadline:** 2026-12-24 (Selesai)

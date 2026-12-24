@@ -10,7 +10,6 @@ pub const TOP_BAR_ZEN: f64 = 42.0;
 pub const SIDEBAR_VERTICAL_WIDTH: f64 = 240.0;
 pub const SIDEBAR_DRAWER_WIDTH: f64 = 320.0;
 pub const SPLIT_DIVIDER_PX: f64 = 4.0;
-pub const OMNIBOX_DROPDOWN_HEIGHT: f64 = 244.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -50,8 +49,11 @@ pub struct WindowLayoutConfig {
     pub split_active: bool,
     pub split_ratio: f64,
     pub overlay_open: bool,
+    /// Optional floating dropdown rectangle for the address bar suggestions popup.
+    /// Floats cleanly over the webpage via WS_CLIPSIBLINGS + HWND_TOP without pushing
+    /// or hiding the active webpage underneath.
     #[serde(default)]
-    pub omnibox_dropdown_open: bool,
+    pub omnibox_rect: Option<LayoutRect>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -67,7 +69,7 @@ pub fn compute_window_layout(cfg: &WindowLayoutConfig) -> ComputedLayout {
     let w = cfg.window_width.max(320.0);
     let h = cfg.window_height.max(240.0);
 
-    let base_top_h = match cfg.mode {
+    let top_h = match cfg.mode {
         LayoutMode::Horizontal => {
             if cfg.show_bookmarks_bar {
                 TOP_BAR_HORIZONTAL_WITH_BM
@@ -83,14 +85,6 @@ pub fn compute_window_layout(cfg: &WindowLayoutConfig) -> ComputedLayout {
             }
         }
         LayoutMode::Zen => TOP_BAR_ZEN,
-    };
-
-    // Inline omnibox dropdown expands the top bar cleanly without spawning a focus-stealing
-    // overlay webview or blacking out the active webpage underneath.
-    let top_h = if cfg.omnibox_dropdown_open && !cfg.overlay_open {
-        (base_top_h + OMNIBOX_DROPDOWN_HEIGHT).min((h - 120.0).max(base_top_h))
-    } else {
-        base_top_h
     };
 
     let top_bar = LayoutRect {
@@ -162,6 +156,17 @@ pub fn compute_window_layout(cfg: &WindowLayoutConfig) -> ComputedLayout {
             width: w,
             height: content_h,
         })
+    } else if let Some(r) = cfg.omnibox_rect {
+        let clamped_w = r.width.clamp(280.0, (w - 16.0).max(280.0));
+        let clamped_x = r.x.clamp(8.0, (w - clamped_w - 8.0).max(8.0));
+        let clamped_y = r.y.clamp(36.0, (h - 60.0).max(36.0));
+        let clamped_h = r.height.clamp(48.0, (h - clamped_y - 12.0).max(48.0));
+        Some(LayoutRect {
+            x: clamped_x,
+            y: clamped_y,
+            width: clamped_w,
+            height: clamped_h,
+        })
     } else {
         None
     };
@@ -190,13 +195,13 @@ mod tests {
             split_active: false,
             split_ratio: 0.5,
             overlay_open: false,
-            omnibox_dropdown_open: false,
+            omnibox_rect: None,
         });
         assert!(horiz.sidebar.is_none());
         assert_eq!(horiz.primary_content.y, horiz.top_bar.height);
         assert_eq!(horiz.top_bar.height + horiz.primary_content.height, 800.0);
 
-        let omnibox_inline = compute_window_layout(&WindowLayoutConfig {
+        let omnibox_float = compute_window_layout(&WindowLayoutConfig {
             window_width: 1280.0,
             window_height: 800.0,
             mode: LayoutMode::Horizontal,
@@ -205,15 +210,21 @@ mod tests {
             split_active: false,
             split_ratio: 0.5,
             overlay_open: false,
-            omnibox_dropdown_open: true,
+            omnibox_rect: Some(LayoutRect {
+                x: 160.0,
+                y: 74.0,
+                width: 680.0,
+                height: 228.0,
+            }),
         });
-        assert!(omnibox_inline.overlay.is_none());
-        assert_eq!(
-            omnibox_inline.top_bar.height,
-            TOP_BAR_HORIZONTAL_WITH_BM + OMNIBOX_DROPDOWN_HEIGHT
-        );
-        assert_eq!(omnibox_inline.primary_content.y, omnibox_inline.top_bar.height);
-        assert!(omnibox_inline.primary_content.height > 400.0);
+        // Floating omnibox dropdown NEVER expands top_bar or pushes primary_content down
+        assert_eq!(omnibox_float.top_bar.height, TOP_BAR_HORIZONTAL_WITH_BM);
+        assert_eq!(omnibox_float.primary_content.y, TOP_BAR_HORIZONTAL_WITH_BM);
+        let ov = omnibox_float.overlay.expect("floating omnibox rect");
+        assert_eq!(ov.x, 160.0);
+        assert_eq!(ov.y, 74.0);
+        assert_eq!(ov.width, 680.0);
+        assert_eq!(ov.height, 228.0);
 
         let vert_split = compute_window_layout(&WindowLayoutConfig {
             window_width: 1280.0,
@@ -224,7 +235,7 @@ mod tests {
             split_active: true,
             split_ratio: 0.5,
             overlay_open: true,
-            omnibox_dropdown_open: false,
+            omnibox_rect: None,
         });
         let sb = vert_split.sidebar.expect("vertical sidebar");
         let right = vert_split.secondary_content.expect("split right");

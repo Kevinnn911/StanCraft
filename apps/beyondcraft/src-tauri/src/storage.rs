@@ -318,6 +318,16 @@ impl BrowserDb {
     pub fn record_visit(&self, url: &str, title: &str) -> CoreResult<HistoryEntry> {
         let now = Utc::now().to_rfc3339();
         let clean_url = url.trim();
+        let lower_url = clean_url.to_ascii_lowercase();
+        if lower_url.contains("google.com/sorry/") {
+            return Ok(HistoryEntry {
+                id: String::new(),
+                url: clean_url.to_string(),
+                title: title.trim().to_string(),
+                visit_count: 0,
+                last_visited_at: now,
+            });
+        }
         let clean_title = if title.trim().is_empty() {
             clean_url
         } else {

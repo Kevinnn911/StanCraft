@@ -23,12 +23,32 @@ import type {
   WorkspaceRecord,
 } from "../types/browser";
 
+export interface OmniboxPopupPayload {
+  window_id: string;
+  query: string;
+  active_index: number;
+  suggestions: OmniboxSuggestion[];
+}
+
 export interface BeyondCraftApi {
   getWindowSnapshot: (windowId?: string) => Promise<BrowserWindowSnapshot>;
   onStateUpdated: (cb: (snap: BrowserWindowSnapshot) => void) => Promise<UnlistenFn>;
   onDownloadsUpdated: (cb: () => void) => Promise<UnlistenFn>;
   onBookmarksUpdated: (cb: () => void) => Promise<UnlistenFn>;
   onFocusOmnibox: (cb: (windowId: string) => void) => Promise<UnlistenFn>;
+  onOmniboxUpdated?: (cb: (payload: OmniboxPopupPayload) => void) => Promise<UnlistenFn>;
+  syncOmniboxPopup?: (input: {
+    window_id?: string;
+    open: boolean;
+    query: string;
+    x?: number;
+    y?: number;
+    width?: number;
+    height?: number;
+    active_index: number;
+    suggestions: OmniboxSuggestion[];
+  }) => Promise<void>;
+  getOmniboxPopupState?: (windowId?: string) => Promise<OmniboxPopupPayload>;
   openTab: (args: {
     windowId?: string;
     url?: string;
@@ -133,6 +153,11 @@ export const browserApi: BeyondCraftApi = {
   onBookmarksUpdated: (cb) => listen("beyondcraft://bookmarks-updated", () => cb()),
   onFocusOmnibox: (cb) =>
     listen<string>("beyondcraft://focus-omnibox", (e) => cb(e.payload)),
+  onOmniboxUpdated: (cb) =>
+    listen<OmniboxPopupPayload>("beyondcraft://omnibox-updated", (e) => cb(e.payload)),
+  syncOmniboxPopup: (input) => invoke("sync_omnibox_popup", { input }),
+  getOmniboxPopupState: (windowId) =>
+    invoke("get_omnibox_popup_state", { windowId: windowId ?? null }),
   openTab: ({ windowId, url, workspaceId, activate }) =>
     invoke("open_tab", {
       windowId: windowId ?? null,

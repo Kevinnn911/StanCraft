@@ -27,7 +27,6 @@
     VolumeX,
     X,
   } from "@lucide/svelte";
-  import { Badge, Kbd } from "@stancraft/ui";
   import { extractDomain, formatRam, searchEngineLabel, type BeyondCraftApi } from "../lib/tauri";
   import type {
     Bookmark,
@@ -68,10 +67,70 @@
   let suggestions = $state<OmniboxSuggestion[]>([]);
   let activeSuggestionIdx = $state(-1);
   let inputEl = $state<HTMLInputElement | null>(null);
+  let omniboxBoxEl = $state<HTMLDivElement | null>(null);
   let failedFavicons = $state<Record<string, boolean>>({});
   let lastSyncedTabKey = "";
   let prevSnapshotOverlay = "none";
   let suggestReqGen = 0;
+  let blurTimer: number | null = null;
+
+  function computePopupRect(itemsCount: number): {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  } {
+    const rect = omniboxBoxEl?.getBoundingClientRect();
+    const visibleItems = Math.min(itemsCount, 6);
+    // Exact fit: 42px primary search row + 44px per suggestion + 10px border/padding
+    const height = 42 + visibleItems * 44 + 10;
+    if (rect && rect.width > 80) {
+      return {
+        x: Math.round(rect.left),
+        y: Math.round(rect.bottom + 4),
+        width: Math.round(rect.width),
+        height,
+      };
+    }
+    return { x: 140, y: 74, width: 680, height };
+  }
+
+  function pushPopupState(
+    open: boolean,
+    q: string,
+    idx: number,
+    items: OmniboxSuggestion[],
+  ): void {
+    const trimmed = q.trim();
+    if (api.syncOmniboxPopup) {
+      if (open && trimmed.length > 0) {
+        const box = computePopupRect(items.length);
+        void api.syncOmniboxPopup({
+          window_id: snapshot.window_id,
+          open: true,
+          query: q,
+          x: box.x,
+          y: box.y,
+          width: box.width,
+          height: box.height,
+          active_index: idx,
+          suggestions: items.slice(0, 6),
+        });
+      } else {
+        void api.syncOmniboxPopup({
+          window_id: snapshot.window_id,
+          open: false,
+          query: "",
+          active_index: -1,
+          suggestions: [],
+        });
+      }
+    } else if (open && trimmed.length > 0) {
+      void api.setOverlay(snapshot.window_id, "omnibox", q);
+    } else {
+      void api.setOverlay(snapshot.window_id, "none", "");
+    }
+  }
 
   // Sync URL into omnibox ONLY when active tab identity or URL genuinely changes and user is not editing
   $effect(() => {
@@ -84,25 +143,28 @@
     }
   });
 
-  // Debounced inline omnibox suggestions (zero focus loss, zero keystroke spam)
+  // Debounced suggestions fetch (zero focus theft, zero keystroke spam)
   $effect(() => {
     const winId = snapshot.window_id;
     const isOpen = dropdownOpen;
-    const q = omniboxText.trim();
-    if (!isOpen || !q) {
+    const q = omniboxText;
+    const trimmed = q.trim();
+    if (!isOpen || !trimmed) {
       suggestions = [];
       activeSuggestionIdx = -1;
       return;
     }
     const gen = ++suggestReqGen;
-    const delayMs = q.length < 2 ? 0 : 160;
+    const delayMs = trimmed.length < 2 ? 0 : 150;
     const timer = window.setTimeout(() => {
       void api
-        .getOmniboxSuggestions(winId, q)
+        .getOmniboxSuggestions(winId, trimmed)
         .then((res) => {
-          if (gen === suggestReqGen) {
-            suggestions = res;
+          if (gen === suggestReqGen && dropdownOpen) {
+            const capped = res.slice(0, 6);
+            suggestions = capped;
             activeSuggestionIdx = -1;
+            pushPopupState(true, q, -1, capped);
           }
         })
         .catch(() => {});
@@ -119,6 +181,10 @@
         if (!active || (targetWinId && targetWinId !== winId)) {
           return;
         }
+        if (blurTimer !== null) {
+          window.clearTimeout(blurTimer);
+          blurTimer = null;
+        }
         editing = true;
         window.setTimeout(() => {
           inputEl?.focus();
@@ -132,16 +198,20 @@
     return () => {
       active = false;
       unlisten?.();
+      if (blurTimer !== null) {
+        window.clearTimeout(blurTimer);
+      }
     };
   });
 
-  // Close inline dropdown ONLY when Rust transitions away from "omnibox" (e.g., tab switch or Cmd+K)
+  // Close popup state if Rust transitions away from "omnibox" (e.g., tab switch or Cmd+K)
   $effect(() => {
     const ov = snapshot.overlay;
     if (prevSnapshotOverlay === "omnibox" && ov !== "omnibox" && untrack(() => dropdownOpen)) {
       dropdownOpen = false;
       suggestions = [];
       activeSuggestionIdx = -1;
+      editing = false;
     }
     prevSnapshotOverlay = ov;
   });
@@ -151,9 +221,6 @@
   );
   let isHttps = $derived(Boolean(activeTab?.url.startsWith("https://")));
   let engineName = $derived(searchEngineLabel(snapshot.default_search_engine));
-  let showInlineDropdown = $derived(
-    (dropdownOpen || snapshot.overlay === "omnibox") && omniboxText.trim().length > 0,
-  );
   let nextLayoutMode = $derived<LayoutMode>(
     snapshot.layout_mode === "horizontal"
       ? "vertical"
@@ -169,7 +236,11 @@
         : "Switch to Classic Horizontal Tabs",
   );
 
-  function closeInlineDropdown(restoreUrl: boolean): void {
+  function closeOmniboxPopup(restoreUrl: boolean): void {
+    if (blurTimer !== null) {
+      window.clearTimeout(blurTimer);
+      blurTimer = null;
+    }
     const wasOpen = dropdownOpen || snapshot.overlay === "omnibox";
     dropdownOpen = false;
     suggestions = [];
@@ -181,7 +252,7 @@
       lastSyncedTabKey = `${activeTab?.id ?? ""}|${url}`;
     }
     if (wasOpen) {
-      void api.setOverlay(snapshot.window_id, "none", "");
+      pushPopupState(false, "", -1, []);
     }
   }
 
@@ -190,11 +261,14 @@
     if (!trimmed) {
       return;
     }
+    if (blurTimer !== null) {
+      window.clearTimeout(blurTimer);
+      blurTimer = null;
+    }
     dropdownOpen = false;
     suggestions = [];
     activeSuggestionIdx = -1;
     editing = false;
-    // Preserve typed text until navigation updates activeTab.url (prevents blank flash)
     omniboxText = trimmed;
     lastSyncedTabKey = `${activeTab?.id ?? ""}|${activeTab?.url ?? ""}`;
     inputEl?.blur();
@@ -432,7 +506,10 @@
     </div>
 
     <form onsubmit={handleNavigateSubmit} class="relative flex min-w-0 flex-1 items-center">
-      <div class="flex h-7 w-full items-center gap-1.5 rounded-md border border-sc-border bg-sc-bg px-2.5 transition-all duration-150 focus-within:border-sc-border-strong focus-within:ring-2 focus-within:ring-sc-fg/15">
+      <div
+        bind:this={omniboxBoxEl}
+        class="flex h-7 w-full items-center gap-1.5 rounded-md border border-sc-border bg-sc-bg px-2.5 transition-all duration-150 focus-within:border-sc-border-strong focus-within:ring-2 focus-within:ring-sc-fg/15"
+      >
         {#if isHttps && !editing}
           <Lock class="h-3 w-3 shrink-0 text-sc-ok" />
         {:else}
@@ -441,16 +518,26 @@
         <input
           bind:this={inputEl}
           type="text"
+          spellcheck={false}
+          autocomplete="off"
           aria-label="Address bar"
           value={omniboxText}
           placeholder={`Search ${engineName} or enter URL (!yt, !gh, !ddg)`}
           onfocus={(e) => {
+            if (blurTimer !== null) {
+              window.clearTimeout(blurTimer);
+              blurTimer = null;
+            }
             editing = true;
             e.currentTarget.select();
           }}
           onblur={() => {
             if (dropdownOpen || snapshot.overlay === "omnibox") {
-              closeInlineDropdown(true);
+              // Brief delay allows clicks inside the floating popup webview to fire before blur closes it
+              blurTimer = window.setTimeout(() => {
+                blurTimer = null;
+                closeOmniboxPopup(true);
+              }, 180);
             } else {
               editing = false;
             }
@@ -458,15 +545,18 @@
           onkeydown={(e) => {
             if (e.key === "Escape") {
               e.preventDefault();
-              closeInlineDropdown(true);
+              closeOmniboxPopup(true);
               e.currentTarget.blur();
             } else if (e.key === "ArrowDown" && suggestions.length > 0) {
               e.preventDefault();
-              activeSuggestionIdx = (activeSuggestionIdx + 1) % suggestions.length;
+              const nextIdx = activeSuggestionIdx + 1 >= suggestions.length ? -1 : activeSuggestionIdx + 1;
+              activeSuggestionIdx = nextIdx;
+              pushPopupState(true, omniboxText, nextIdx, suggestions);
             } else if (e.key === "ArrowUp" && suggestions.length > 0) {
               e.preventDefault();
-              activeSuggestionIdx =
-                activeSuggestionIdx <= 0 ? suggestions.length - 1 : activeSuggestionIdx - 1;
+              const nextIdx = activeSuggestionIdx <= -1 ? suggestions.length - 1 : activeSuggestionIdx - 1;
+              activeSuggestionIdx = nextIdx;
+              pushPopupState(true, omniboxText, nextIdx, suggestions);
             }
           }}
           oninput={(e) => {
@@ -474,15 +564,14 @@
             editing = true;
             omniboxText = val;
             if (val.trim().length > 0) {
-              if (!dropdownOpen) {
-                dropdownOpen = true;
-                void api.setOverlay(snapshot.window_id, "omnibox", val);
-              }
+              dropdownOpen = true;
+              activeSuggestionIdx = -1;
+              pushPopupState(true, val, -1, suggestions);
             } else if (dropdownOpen || snapshot.overlay === "omnibox") {
               dropdownOpen = false;
               suggestions = [];
               activeSuggestionIdx = -1;
-              void api.setOverlay(snapshot.window_id, "none", "");
+              pushPopupState(false, "", -1, []);
             }
           }}
           class="min-w-0 flex-1 bg-transparent font-mono text-xs text-sc-fg placeholder:font-sans placeholder:text-sc-fg-muted focus:outline-none"
@@ -698,68 +787,6 @@
         >
           Extensions
         </button>
-      </div>
-    </div>
-  {/if}
-
-  <!-- Row 4: Inline Chrome-Native Omnibox Suggestions Tray (zero focus loss, active webpage stays visible below) -->
-  {#if showInlineDropdown}
-    <div
-      role="listbox"
-      aria-label="Omnibox suggestions"
-      class="flex min-h-0 flex-1 flex-col border-t border-sc-border bg-sc-surface px-3 py-1.5"
-    >
-      <div class="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col overflow-hidden rounded-md border border-sc-border-strong bg-sc-bg shadow-lg">
-        <div class="min-h-0 flex-1 overflow-y-auto py-1">
-          <!-- Primary immediate search/navigate action row -->
-          <button
-            type="button"
-            onmousedown={(e) => e.preventDefault()}
-            onmouseenter={() => {
-              activeSuggestionIdx = -1;
-            }}
-            onclick={() => submitNavigation(omniboxText)}
-            class={`flex w-full items-center justify-between px-3 py-1.5 text-left text-xs transition-colors ${
-              activeSuggestionIdx === -1
-                ? "bg-sc-active text-sc-fg"
-                : "text-sc-fg-secondary hover:bg-sc-hover"
-            }`}
-          >
-            <div class="flex min-w-0 items-center gap-2 pr-3">
-              <Search class="h-3.5 w-3.5 shrink-0 text-sc-fg-muted" />
-              <span class="truncate font-medium text-sc-fg">{omniboxText.trim()}</span>
-              <span class="truncate font-mono text-2xs text-sc-fg-muted">
-                - Search {engineName} or go to URL
-              </span>
-            </div>
-            <Kbd>Enter</Kbd>
-          </button>
-
-          {#each suggestions as s, idx (`${s.kind}-${s.url}-${idx}`)}
-            <button
-              type="button"
-              onmousedown={(e) => e.preventDefault()}
-              onmouseenter={() => {
-                activeSuggestionIdx = idx;
-              }}
-              onclick={() => submitNavigation(s.url)}
-              class={`flex w-full items-center justify-between px-3 py-1.5 text-left text-xs transition-colors ${
-                idx === activeSuggestionIdx
-                  ? "bg-sc-active text-sc-fg"
-                  : "text-sc-fg-secondary hover:bg-sc-hover"
-              }`}
-            >
-              <div class="flex min-w-0 items-center gap-2 pr-3">
-                <Globe class="h-3.5 w-3.5 shrink-0 text-sc-fg-muted" />
-                <div class="min-w-0">
-                  <div class="truncate font-medium text-sc-fg">{s.label}</div>
-                  <div class="truncate font-mono text-2xs text-sc-fg-muted">{s.detail}</div>
-                </div>
-              </div>
-              <Badge tone="neutral">{s.kind}</Badge>
-            </button>
-          {/each}
-        </div>
       </div>
     </div>
   {/if}

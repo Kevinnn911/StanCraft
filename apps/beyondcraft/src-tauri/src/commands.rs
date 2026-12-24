@@ -12,7 +12,7 @@ use crate::hibernation::{
 use crate::importer::{
     detect_local_browsers, import_bookmarks_from_file, DetectedBrowserProfile, ImportSummary,
 };
-use crate::layout::{LayoutMode, SidebarDrawer};
+use crate::layout::{LayoutMode, LayoutRect, SidebarDrawer};
 use crate::omnibox::{
     build_search_url, classify_input, fetch_search_suggestions, internal_page_title,
     search_engine_display_name, validate_internal_page, OmniboxAction, OmniboxSuggestion,
@@ -177,6 +177,9 @@ pub async fn navigate_omnibox(
             if let Some(w) = wins.get_mut(&wid) {
                 w.overlay = OverlayKind::None;
                 w.omnibox_query.clear();
+                w.omnibox_rect = None;
+                w.omnibox_active_index = -1;
+                w.omnibox_suggestions.clear();
             }
         }
         state.sync_window_layout(&app, &wid);
@@ -480,6 +483,114 @@ pub async fn set_sidebar_drawer(
     Ok(())
 }
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct OmniboxPopupPayload {
+    pub window_id: String,
+    pub query: String,
+    pub active_index: i32,
+    pub suggestions: Vec<OmniboxSuggestion>,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct SyncOmniboxPopupInput {
+    pub window_id: Option<String>,
+    pub open: bool,
+    #[serde(default)]
+    pub query: String,
+    pub x: Option<f64>,
+    pub y: Option<f64>,
+    pub width: Option<f64>,
+    pub height: Option<f64>,
+    #[serde(default = "default_neg_one")]
+    pub active_index: i32,
+    #[serde(default)]
+    pub suggestions: Vec<OmniboxSuggestion>,
+}
+
+fn default_neg_one() -> i32 {
+    -1
+}
+
+#[tauri::command]
+pub async fn sync_omnibox_popup(
+    app: AppHandle,
+    state: State<'_, Arc<BrowserState>>,
+    input: SyncOmniboxPopupInput,
+) -> Result<(), String> {
+    let wid = resolve_window_id(&state, input.window_id)?;
+    let mut needs_layout = false;
+    let mut overlay_changed = false;
+    let payload = OmniboxPopupPayload {
+        window_id: wid.clone(),
+        query: input.query.clone(),
+        active_index: input.active_index,
+        suggestions: input.suggestions.clone(),
+    };
+
+    if let Ok(mut wins) = state.windows.lock() {
+        if let Some(w) = wins.get_mut(&wid) {
+            if input.open {
+                let next_rect = match (input.x, input.y, input.width, input.height) {
+                    (Some(x), Some(y), Some(width), Some(height)) => Some(LayoutRect {
+                        x,
+                        y,
+                        width,
+                        height,
+                    }),
+                    _ => w.omnibox_rect,
+                };
+                if w.overlay != OverlayKind::Omnibox {
+                    overlay_changed = true;
+                    needs_layout = true;
+                }
+                if w.omnibox_rect != next_rect {
+                    needs_layout = true;
+                }
+                w.overlay = OverlayKind::Omnibox;
+                w.omnibox_query = input.query;
+                w.omnibox_rect = next_rect;
+                w.omnibox_active_index = input.active_index;
+                w.omnibox_suggestions = input.suggestions;
+            } else if w.overlay == OverlayKind::Omnibox {
+                w.overlay = OverlayKind::None;
+                w.omnibox_query.clear();
+                w.omnibox_rect = None;
+                w.omnibox_active_index = -1;
+                w.omnibox_suggestions.clear();
+                overlay_changed = true;
+                needs_layout = true;
+            }
+        }
+    }
+
+    if needs_layout {
+        state.sync_window_layout(&app, &wid);
+    }
+    let _ = app.emit("beyondcraft://omnibox-updated", &payload);
+    if overlay_changed {
+        state.emit_window_state(&app, &wid);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_omnibox_popup_state(
+    state: State<'_, Arc<BrowserState>>,
+    window_id: Option<String>,
+) -> Result<OmniboxPopupPayload, String> {
+    let wid = resolve_window_id(&state, window_id)?;
+    let wins = state.windows.lock().expect("windows");
+    let win = wins
+        .get(&wid)
+        .ok_or_else(|| format!("Window unavailable for {wid}"))?;
+    Ok(OmniboxPopupPayload {
+        window_id: wid,
+        query: win.omnibox_query.clone(),
+        active_index: win.omnibox_active_index,
+        suggestions: win.omnibox_suggestions.clone(),
+    })
+}
+
 #[tauri::command]
 pub async fn set_overlay(
     app: AppHandle,
@@ -496,6 +607,10 @@ pub async fn set_overlay(
             overlay_changed = w.overlay != overlay;
             should_refocus_tab = should_focus_active_tab_after_overlay(&w.overlay, &overlay);
             w.overlay = overlay;
+            if w.overlay != OverlayKind::Omnibox {
+                w.omnibox_rect = None;
+                w.omnibox_active_index = -1;
+            }
             if let Some(q) = omnibox_query {
                 w.omnibox_query = q;
             }

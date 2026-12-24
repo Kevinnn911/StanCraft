@@ -31,7 +31,7 @@
 
   let query = $state("");
   let suggestions = $state<OmniboxSuggestion[]>([]);
-  let activeIndex = $state(0);
+  let activeIndex = $state(-1);
   let profiles = $state<ProfileInfo[]>([]);
   let newProfileSlug = $state("");
   let extensions = $state<ExtensionManifestSummary[]>([]);
@@ -47,12 +47,52 @@
   $effect(() => {
     void snapshot.overlay;
     query = snapshot.omnibox_query;
-    activeIndex = 0;
+    activeIndex = snapshot.overlay === "omnibox" ? -1 : 0;
     if (snapshot.overlay === "command_palette") {
       window.setTimeout(() => paletteInputEl?.focus(), 0);
     } else if (snapshot.overlay === "find") {
       window.setTimeout(() => findInputEl?.focus(), 0);
     }
+  });
+
+  // Live zero-latency sync from ChromeTop for the floating Omnibox dropdown
+  $effect(() => {
+    if (snapshot.overlay !== "omnibox") {
+      return;
+    }
+    const winId = snapshot.window_id;
+    let active = true;
+    let unlisten: (() => void) | null = null;
+    if (api.getOmniboxPopupState) {
+      void api
+        .getOmniboxPopupState(winId)
+        .then((payload) => {
+          if (active) {
+            query = payload.query;
+            activeIndex = payload.active_index;
+            suggestions = payload.suggestions.slice(0, 6);
+          }
+        })
+        .catch(() => {});
+    }
+    if (api.onOmniboxUpdated) {
+      void api
+        .onOmniboxUpdated((payload) => {
+          if (active && payload.window_id === winId) {
+            query = payload.query;
+            activeIndex = payload.active_index;
+            suggestions = payload.suggestions.slice(0, 6);
+          }
+        })
+        .then((fn) => {
+          unlisten = fn;
+        })
+        .catch(() => {});
+    }
+    return () => {
+      active = false;
+      unlisten?.();
+    };
   });
 
   $effect(() => {
@@ -70,12 +110,12 @@
     const ov = snapshot.overlay;
     const winId = snapshot.window_id;
     const q = query;
-    if (ov === "omnibox") {
+    if (ov === "omnibox" && !api.getOmniboxPopupState) {
       void api
         .getOmniboxSuggestions(winId, q)
         .then((res) => {
-          suggestions = res;
-          activeIndex = 0;
+          suggestions = res.slice(0, 6);
+          activeIndex = -1;
         })
         .catch(() => {});
     } else if (ov === "profiles") {
@@ -104,7 +144,9 @@
 
   $effect(() => {
     void query;
-    activeIndex = 0;
+    if (snapshot.overlay !== "omnibox") {
+      activeIndex = 0;
+    }
   });
 
   let activeTab = $derived(
@@ -206,82 +248,81 @@
   });
 </script>
 
-{#if snapshot.overlay !== "none"}
+{#if snapshot.overlay === "omnibox"}
+  <!-- 1. FLOATING BORDERLESS OMNIBOX DROPDOWN (flush edge-to-edge over visible webpage, zero backdrop) -->
+  <div
+    role="listbox"
+    aria-label="Omnibox suggestions"
+    class="flex h-screen w-screen flex-col overflow-hidden rounded-md border border-sc-border-strong bg-sc-surface py-1 text-sc-fg"
+  >
+    <button
+      type="button"
+      onmouseenter={() => {
+        activeIndex = -1;
+      }}
+      onclick={() =>
+        query.trim() &&
+        void api.navigateOmnibox({
+          windowId: snapshot.window_id,
+          tabId: activeTab?.id,
+          input: query.trim(),
+        })}
+      class={`flex h-[42px] w-full shrink-0 items-center justify-between px-3 text-left text-xs transition-colors ${
+        activeIndex === -1
+          ? "bg-sc-active text-sc-fg"
+          : "text-sc-fg-secondary hover:bg-sc-hover"
+      }`}
+    >
+      <div class="flex min-w-0 items-center gap-2 pr-3">
+        <Search class="h-3.5 w-3.5 shrink-0 text-sc-fg-muted" />
+        <span class="truncate font-medium text-sc-fg">
+          {query.trim() || `Search ${engineName}`}
+        </span>
+        <span class="truncate font-mono text-2xs text-sc-fg-muted">
+          - Search {engineName} or go to URL
+        </span>
+      </div>
+      <Kbd>Enter</Kbd>
+    </button>
+
+    {#each suggestions.slice(0, 6) as s, idx (`${s.kind}-${s.url}-${idx}`)}
+      <button
+        type="button"
+        onmouseenter={() => {
+          activeIndex = idx;
+        }}
+        onclick={() =>
+          void api.navigateOmnibox({
+            windowId: snapshot.window_id,
+            tabId: activeTab?.id,
+            input: s.url,
+          })}
+        class={`flex h-[44px] w-full shrink-0 items-center justify-between px-3 text-left text-xs transition-colors ${
+          idx === activeIndex
+            ? "bg-sc-active text-sc-fg"
+            : "text-sc-fg-secondary hover:bg-sc-hover"
+        }`}
+      >
+        <div class="flex min-w-0 items-center gap-2 pr-3">
+          <Globe class="h-3.5 w-3.5 shrink-0 text-sc-fg-muted" />
+          <div class="min-w-0">
+            <div class="truncate font-medium text-sc-fg">{s.label}</div>
+            <div class="truncate font-mono text-2xs text-sc-fg-muted">{s.detail}</div>
+          </div>
+        </div>
+        <Badge tone="neutral">{s.kind}</Badge>
+      </button>
+    {/each}
+  </div>
+{:else if snapshot.overlay !== "none"}
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
   <div
     in:fade={{ duration: dur }}
     onclick={closeOverlay}
     class="sc-dot-grid flex h-full w-full items-start justify-center bg-sc-bg p-4 text-sc-fg"
   >
-    <!-- 1. OMNIBOX SUGGESTIONS DROPDOWN (typing focus stays in ChromeTop) -->
-    {#if snapshot.overlay === "omnibox"}
-      <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-      <div
-        in:fly={{ y: -6, duration: dur }}
-        onclick={(e) => e.stopPropagation()}
-        class="w-full max-w-2xl overflow-hidden rounded-lg border border-sc-border-strong bg-sc-surface shadow-2xl"
-      >
-        <div class="flex items-center justify-between gap-2 border-b border-sc-border px-3 py-2">
-          <div class="flex min-w-0 items-center gap-2">
-            <Search class="h-3.5 w-3.5 shrink-0 text-sc-fg-muted" />
-            <span class="truncate font-mono text-xs text-sc-fg">
-              {query.trim()
-                ? query
-                : `Type in the address bar to search ${engineName} or enter a URL...`}
-            </span>
-          </div>
-          <div class="flex shrink-0 items-center gap-1.5">
-            <Kbd>Esc</Kbd>
-            <button
-              type="button"
-              aria-label="Close omnibox suggestions"
-              onclick={closeOverlay}
-              class="rounded p-0.5 text-sc-fg-muted hover:bg-sc-hover hover:text-sc-fg"
-            >
-              <X class="h-3.5 w-3.5" />
-            </button>
-          </div>
-        </div>
-        <div class="max-h-80 overflow-y-auto py-1">
-          {#if suggestions.length === 0}
-            <div class="px-4 py-3 text-xs text-sc-fg-muted">
-              Press Enter in the address bar to search {engineName} for &ldquo;{query}&rdquo;
-            </div>
-          {:else}
-            {#each suggestions as s, idx (`${s.kind}-${s.url}-${idx}`)}
-              <button
-                type="button"
-                onmouseenter={() => {
-                  activeIndex = idx;
-                }}
-                onclick={() =>
-                  void api.navigateOmnibox({
-                    windowId: snapshot.window_id,
-                    tabId: activeTab?.id,
-                    input: s.url,
-                  })}
-                class={`flex w-full items-center justify-between px-3 py-2 text-left text-xs transition-colors ${
-                  idx === activeIndex
-                    ? "bg-sc-active text-sc-fg"
-                    : "text-sc-fg-secondary hover:bg-sc-hover"
-                }`}
-              >
-                <div class="flex min-w-0 items-center gap-2 pr-3">
-                  <Globe class="h-3.5 w-3.5 shrink-0 text-sc-fg-muted" />
-                  <div class="min-w-0">
-                    <div class="truncate font-medium text-sc-fg">{s.label}</div>
-                    <div class="truncate font-mono text-2xs text-sc-fg-muted">{s.detail}</div>
-                  </div>
-                </div>
-                <Badge tone="neutral">{s.kind}</Badge>
-              </button>
-            {/each}
-          {/if}
-        </div>
-      </div>
-
     <!-- 2. COMMAND PALETTE (Ctrl+K) -->
-    {:else if snapshot.overlay === "command_palette"}
+    {#if snapshot.overlay === "command_palette"}
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
       <div
         in:fly={{ y: -8, duration: dur }}
