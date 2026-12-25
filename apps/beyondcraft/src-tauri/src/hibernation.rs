@@ -9,6 +9,15 @@ use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 const ESTIMATED_RAM_PER_HIBERNATED_TAB_BYTES: u64 = 95 * 1024 * 1024;
 const MEMORY_CACHE_TTL: Duration = Duration::from_secs(2);
 const MIB: u64 = 1024 * 1024;
+/// Soft high-water mark (MB) above which BeyondCraft triggers a gentle native Chromium
+/// memory-pressure GC pulse + one-shot uncapped standby release during heavy streaming/SPA browsing.
+pub const HIGH_WATER_RELIEF_MB: u64 = 120;
+/// Minimum cooldown between high-water adaptive GC pulses so active video stays 100% smooth.
+pub const HIGH_WATER_RELIEF_COOLDOWN_SECS: u64 = 18;
+
+pub fn should_trigger_high_water_relief(total_private_bytes: u64, threshold_mb: u64) -> bool {
+    threshold_mb > 0 && total_private_bytes >= threshold_mb.saturating_mul(MIB)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -456,6 +465,18 @@ fn sample_process_tree_memory() -> (u64, u64, usize) {
     (host_memory_bytes, webview_memory_bytes, webview_process_count)
 }
 
+/// Bypasses the 2-second UI telemetry cache to read fresh total Private Working Set bytes
+/// across the Rust host and all WebView2 child processes.
+pub fn sample_fresh_process_tree_private_bytes() -> u64 {
+    if let Some(cache) = MEMORY_CACHE.get() {
+        if let Ok(mut guard) = cache.lock() {
+            *guard = None;
+        }
+    }
+    let (host, webview, _) = sample_process_tree_memory();
+    host.saturating_add(webview)
+}
+
 /// Enables or disables Windows 11 Efficiency Mode (EcoQoS + BELOW_NORMAL priority) on BeyondCraft
 /// and its child WebView2 processes when the window is minimized/backgrounded, cutting idle CPU & battery to ~0%.
 #[cfg(windows)]
@@ -799,5 +820,15 @@ mod tests {
             assert_eq!(on, 0);
             assert_eq!(off, 0);
         }
+    }
+
+    #[test]
+    fn high_water_relief_threshold_and_fresh_sampler_work_accurately() {
+        assert!(!should_trigger_high_water_relief(0, HIGH_WATER_RELIEF_MB));
+        assert!(!should_trigger_high_water_relief(119 * MIB, HIGH_WATER_RELIEF_MB));
+        assert!(should_trigger_high_water_relief(120 * MIB, HIGH_WATER_RELIEF_MB));
+        assert!(should_trigger_high_water_relief(450 * MIB, HIGH_WATER_RELIEF_MB));
+        assert!(!should_trigger_high_water_relief(450 * MIB, 0));
+        assert!(sample_fresh_process_tree_private_bytes() > 0);
     }
 }

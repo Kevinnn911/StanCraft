@@ -3,8 +3,10 @@
 use crate::adblock::{ShieldEngine, ShieldStats};
 use crate::hibernation::{
     collect_browser_memory_snapshot, enforce_process_tree_ram_cap, purge_process_tree_working_set,
-    select_hibernation_candidates, set_process_tree_efficiency_mode, trim_infrastructure_processes,
-    BrowserMemorySnapshot, HibernationCandidateInput,
+    sample_fresh_process_tree_private_bytes, select_hibernation_candidates,
+    set_process_tree_efficiency_mode, should_trigger_high_water_relief,
+    trim_infrastructure_processes, BrowserMemorySnapshot, HibernationCandidateInput,
+    HIGH_WATER_RELIEF_COOLDOWN_SECS,
 };
 use crate::layout::{compute_window_layout, LayoutMode, LayoutRect, SidebarDrawer, WindowLayoutConfig};
 use crate::omnibox::OmniboxSuggestion;
@@ -157,6 +159,8 @@ pub struct BrowserState {
     pub emit_pending: Mutex<HashSet<String>>,
     pub trim_generation: AtomicU64,
     pub bg_discard_generation: AtomicU64,
+    pub last_high_water_relief: Mutex<Option<Instant>>,
+    pub high_water_relief_in_flight: AtomicBool,
 }
 
 impl Drop for BrowserState {
@@ -326,6 +330,8 @@ impl BrowserState {
             emit_pending: Mutex::new(HashSet::new()),
             trim_generation: AtomicU64::new(0),
             bg_discard_generation: AtomicU64::new(0),
+            last_high_water_relief: Mutex::new(None),
+            high_water_relief_in_flight: AtomicBool::new(false),
         }))
     }
 
@@ -398,6 +404,104 @@ impl BrowserState {
             }
             st.emit_window_state_debounced(&app, &window_id);
         });
+    }
+
+    /// Adaptive high-water memory relief for heavy streaming/SPA portals (Netflix, YouTube 4K, Twitch, IDLIX).
+    /// When total Private Working Set climbs above `threshold_mb`, briefly pulses WebView2's native
+    /// `SetMemoryUsageTargetLevel(LOW)` (triggering Chromium's `MEMORY_PRESSURE_LEVEL_MODERATE`:
+    /// V8 Major GC + offscreen poster `ImageDecodeCache` eviction + Skia/MSE cache trim) for 800ms,
+    /// restores `NORMAL` on active/split tabs without interrupting playback, then performs a single
+    /// uncapped `purge_process_tree_working_set()` so cold pages move cleanly to Windows Standby RAM.
+    pub fn run_high_water_memory_relief(
+        self: &Arc<Self>,
+        app: &AppHandle,
+        threshold_mb: u64,
+    ) -> bool {
+        if self.high_water_relief_in_flight.load(Ordering::Acquire) {
+            return false;
+        }
+        {
+            let guard = self.last_high_water_relief.lock().expect("high_water_relief");
+            if let Some(prev) = *guard {
+                if prev.elapsed().as_secs() < HIGH_WATER_RELIEF_COOLDOWN_SECS {
+                    return false;
+                }
+            }
+        }
+
+        let total_private_bytes = sample_fresh_process_tree_private_bytes();
+        if !should_trigger_high_water_relief(total_private_bytes, threshold_mb) {
+            return false;
+        }
+
+        if self
+            .high_water_relief_in_flight
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return false;
+        }
+        {
+            let mut guard = self.last_high_water_relief.lock().expect("high_water_relief");
+            *guard = Some(Instant::now());
+        }
+
+        let live_tab_ids: Vec<String> = {
+            let tabs = self.tabs.lock().expect("tabs");
+            tabs.values()
+                .filter(|t| !t.snapshot.is_hibernated)
+                .map(|t| t.snapshot.id.clone())
+                .collect()
+        };
+
+        for tid in &live_tab_ids {
+            if let Some(wv) = app.get_webview(tid) {
+                set_memory_usage_target_level(&wv, true);
+            }
+        }
+
+        let st = Arc::clone(self);
+        let app_c = app.clone();
+        tauri::async_runtime::spawn(async move {
+            // Allow Chromium 800ms to complete V8 Major GC + Blink ImageDecodeCache & Skia cache eviction
+            tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+
+            let (active_ids, window_ids): (Vec<String>, Vec<String>) = {
+                let wins = st.windows.lock().expect("windows");
+                let mut active = Vec::new();
+                let mut wids = Vec::with_capacity(wins.len());
+                for (wid, w) in wins.iter() {
+                    wids.push(wid.clone());
+                    if let Some(tid) = &w.active_tab_id {
+                        active.push(tid.clone());
+                    }
+                    if let Some(tid) = &w.split_tab_id {
+                        active.push(tid.clone());
+                    }
+                }
+                (active, wids)
+            };
+
+            // Restore NORMAL target on active/split tabs while leaving inactive background tabs at LOW
+            for tid in active_ids {
+                if let Some(wv) = app_c.get_webview(&tid) {
+                    set_memory_usage_target_level(&wv, false);
+                }
+            }
+
+            // Wait 400ms after restore, then run one uncapped cold-page standby release (zero hard cap)
+            tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+            if !st.is_minimized.load(Ordering::Relaxed) {
+                let _ = purge_process_tree_working_set();
+            }
+            st.high_water_relief_in_flight.store(false, Ordering::Release);
+
+            for wid in window_ids {
+                st.emit_window_state_debounced(&app_c, &wid);
+            }
+        });
+
+        true
     }
 
     /// Only runs background tab deep-discard when auto-hibernation is explicitly enabled (`timeout > 0`).

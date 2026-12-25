@@ -244,4 +244,57 @@ mod tests {
             .cosmetic_css_for_url("https://example.com/article", &allowlist)
             .is_none());
     }
+
+    #[test]
+    fn shield_blocks_streaming_popunders_and_vast_ads_without_breaking_video_cdns() {
+        let tmp = TempDir::new().expect("tmp");
+        let engine = ShieldEngine::new_with_baseline(tmp.path(), &[]);
+        let empty = HashSet::new();
+
+        // Streaming pop-under and VAST/VPAID ad networks must be blocked
+        assert!(engine.should_block(
+            "https://s10.histats.com/js15_as.js",
+            "https://streaming-portal.example/movie",
+            "script",
+            &empty
+        ));
+        assert!(engine.should_block(
+            "https://www.highrevenuegate.com/abc123/invoke.js",
+            "https://streaming-portal.example/movie",
+            "script",
+            &empty
+        ));
+        assert!(engine.should_block(
+            "https://popads.net/popunder?id=99",
+            "https://streaming-portal.example/movie",
+            "popup",
+            &empty
+        ));
+        assert!(engine.should_block(
+            "https://imasdk.googleapis.com/js/sdkloader/ima3.js",
+            "https://streaming-portal.example/movie",
+            "script",
+            &empty
+        ));
+
+        // Legitimate streaming video CDNs must NEVER be blocked
+        assert!(!engine.should_block(
+            "https://ipv4-c001.nflxvideo.net/range/12345",
+            "https://www.netflix.com/watch/123",
+            "media",
+            &empty
+        ));
+        assert!(!engine.should_block(
+            "https://rr1---sn.googlevideo.com/videoplayback?id=1",
+            "https://www.youtube.com/watch?v=aqz-KE-bpKQ",
+            "media",
+            &empty
+        ));
+        assert!(!engine.should_block(
+            "https://video-weaver.sin01.hls.ttvnw.net/v1/playlist/abc.m3u8",
+            "https://www.twitch.tv/directory",
+            "xmlhttprequest",
+            &empty
+        ));
+    }
 }

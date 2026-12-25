@@ -16,9 +16,10 @@ pub const CLEAN_CHROMIUM_USER_AGENT: &str =
 
 /// Default zero-compromise profile: 100% full Chrome V8 JIT (Sparkplug + Maglev + TurboFan),
 /// full V8 bytecode cache, full multi-threaded hardware GPU compositing & video decode,
-/// single-renderer reuse (eliminating duplicate ChromeTop renderer), lean shader/disk caches,
+/// bounded GPU raster/poster tile pool (64 MB) & V8 old-space GC ceiling (256 MB),
+/// single-renderer reuse (eliminating duplicate ChromeTop renderer), lean media/shader caches,
 /// and stripping 20+ Edge/Chromium telemetry, sync, prerender, and bloat subsystems.
-pub const TURBO_LITE_ADDITIONAL_ARGS: &str = "--process-per-site --renderer-process-limit=1 --v8-cache-options=code --disk-cache-size=67108864 --media-cache-size=33554432 --disable-site-isolation-trials --enable-aggressive-domstorage-flushing --disable-gpu-shader-disk-cache --gpu-program-cache-size-kb=1024 --disable-crash-reporter --disable-breakpad --disable-background-networking --disable-component-update --disable-domain-reliability --disable-sync --no-pings --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,msEdgeSidebarV2,OptimizationHints,Translate,MediaRouter,CalculateNativeWinOcclusion,Prerender2,BackForwardCache,AutofillServerCommunication,HeavyAdPrivacyMitigations,InterestFeedContentSuggestions,LensStandalone,MetricsReporting,PasswordLeakDetection,PreloadMediaEngagementData,PrivacySandboxAdsAPIsOverride,SparseProfileCache,SubresourceWebBundles";
+pub const TURBO_LITE_ADDITIONAL_ARGS: &str = r#"--force-gpu-mem-available-mb=64 --process-per-site --renderer-process-limit=1 --js-flags="--max-old-space-size=256" --v8-cache-options=code --disk-cache-size=50331648 --media-cache-size=16777216 --disable-site-isolation-trials --enable-aggressive-domstorage-flushing --disable-gpu-shader-disk-cache --gpu-program-cache-size-kb=1024 --disable-crash-reporter --disable-breakpad --disable-background-networking --disable-component-update --disable-domain-reliability --disable-sync --no-pings --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,msEdgeSidebarV2,OptimizationHints,Translate,MediaRouter,CalculateNativeWinOcclusion,Prerender2,BackForwardCache,AutofillServerCommunication,HeavyAdPrivacyMitigations,InterestFeedContentSuggestions,LensStandalone,MetricsReporting,PasswordLeakDetection,PreloadMediaEngagementData,PrivacySandboxAdsAPIsOverride,SparseProfileCache,SubresourceWebBundles"#;
 
 pub const ULTRA_LITE_ADDITIONAL_ARGS: &str = r#"--enable-low-end-device-mode --force-gpu-mem-available-mb=16 --num-raster-threads=1 --process-per-site --renderer-process-limit=1 --js-flags="--lite-mode --max-old-space-size=64 --max-semi-space-size=2" --v8-cache-options=none --disk-cache-size=33554432 --media-cache-size=16777216 --disable-site-isolation-trials --enable-aggressive-domstorage-flushing --disable-gpu-shader-disk-cache --gpu-program-cache-size-kb=1024 --disable-crash-reporter --disable-breakpad --disable-background-networking --disable-component-update --disable-domain-reliability --disable-sync --no-pings --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,msEdgeSidebarV2,OptimizationHints,Translate,MediaRouter,CalculateNativeWinOcclusion,Prerender2,BackForwardCache,AutofillServerCommunication,HeavyAdPrivacyMitigations,InterestFeedContentSuggestions,LensStandalone,MetricsReporting,PasswordLeakDetection,PreloadMediaEngagementData,PrivacySandboxAdsAPIsOverride,SparseProfileCache,SubresourceWebBundles"#;
 
@@ -89,6 +90,19 @@ pub fn classify_new_window_uri(uri: &str) -> NewWindowPolicy {
     } else {
         NewWindowPolicy::Block
     }
+}
+
+/// Decides whether a `NewWindowRequested` event should open a tab, preserve an OAuth popup,
+/// or be blocked as an unsolicited script pop-under / Beyonder Shield ad popup.
+pub fn decide_new_window_policy(
+    uri: &str,
+    is_user_initiated: bool,
+    blocked_by_shield: bool,
+) -> NewWindowPolicy {
+    if !is_user_initiated || blocked_by_shield {
+        return NewWindowPolicy::Block;
+    }
+    classify_new_window_uri(uri)
 }
 
 pub fn extract_url_host(raw: &str) -> Option<String> {
@@ -1249,18 +1263,40 @@ pub fn attach_tab_com_hooks(
             let _ = core.add_DocumentTitleChanged(&handler, &mut token);
         }
 
-        // 7. NewWindowRequested -> open HTTP(S) in tab, preserve about:blank/empty OAuth popups
+        // 7. NewWindowRequested -> block pop-unders & Shield-matched ad popups, open safe HTTP(S) in tab, preserve user-clicked OAuth popups
         {
             let st = Arc::clone(&state);
             let app_c = app.clone();
             let wid = window_id.clone();
+            let tid = tab_id.clone();
             let mut token = 0i64;
             let handler = NewWindowRequestedEventHandler::create(Box::new(move |_, args_opt| {
                 if let Some(args) = args_opt {
                     let mut uri_pw = PWSTR::null();
                     if args.Uri(&mut uri_pw).is_ok() {
                         let uri = take_pwstr(uri_pw);
-                        match classify_new_window_uri(&uri) {
+                        let mut user_init = BOOL(1);
+                        let _ = args.IsUserInitiated(&mut user_init);
+                        let is_user_initiated = user_init.as_bool();
+
+                        let blocked_by_shield = if st.shield_enabled.load(Ordering::Relaxed)
+                            && (uri.starts_with("http://") || uri.starts_with("https://"))
+                        {
+                            let source_url = st
+                                .tabs
+                                .lock()
+                                .ok()
+                                .and_then(|m| m.get(&tid).map(|t| t.snapshot.url.clone()))
+                                .unwrap_or_default();
+                            let allowlist = st.shield_allowlist.read().expect("allowlist");
+                            let shield = st.shield.read().expect("shield");
+                            shield.should_block(&uri, &source_url, "popup", &allowlist)
+                                || shield.should_block(&uri, &source_url, "document", &allowlist)
+                        } else {
+                            false
+                        };
+
+                        match decide_new_window_policy(&uri, is_user_initiated, blocked_by_shield) {
                             NewWindowPolicy::OpenInTab => {
                                 let _ = args.SetHandled(true);
                                 let st_spawn = Arc::clone(&st);
@@ -1271,10 +1307,19 @@ pub fn attach_tab_com_hooks(
                                 });
                             }
                             NewWindowPolicy::AllowNativePopup => {
-                                // Leave unhandled so OAuth window.open("") / about:blank popups keep window.opener
+                                // Leave unhandled so user-initiated OAuth window.open("") / about:blank popups keep window.opener
                             }
                             NewWindowPolicy::Block => {
                                 let _ = args.SetHandled(true);
+                                if !is_user_initiated || blocked_by_shield {
+                                    st.total_blocked.fetch_add(1, Ordering::Relaxed);
+                                    if let Ok(mut tabs) = st.tabs.lock() {
+                                        if let Some(t) = tabs.get_mut(&tid) {
+                                            t.snapshot.blocked_count += 1;
+                                        }
+                                    }
+                                    st.emit_window_state_debounced(&app_c, &wid);
+                                }
                             }
                         }
                     }
@@ -1614,14 +1659,20 @@ mod tests {
         assert_eq!(top_spec.data_directory, profile_dir.join("webview2"));
         // Native WebView2 User-Agent matches Sec-CH-UA and TLS JA4 (avoids Google /sorry bot mismatch)
         assert!(top_spec.user_agent.is_none());
-        // Default TurboLite profile: 100% Chrome V8 JIT + GPU speed, single-renderer reuse, zero bloat
+        // Default TurboLite profile: 100% Chrome V8 JIT + GPU speed, bounded GPU/V8 bloat, single-renderer reuse
+        assert!(top_spec.additional_browser_args.contains("--force-gpu-mem-available-mb=64"));
         assert!(top_spec.additional_browser_args.contains("--process-per-site"));
         assert!(top_spec.additional_browser_args.contains("--renderer-process-limit=1"));
+        assert!(top_spec
+            .additional_browser_args
+            .contains(r#"--js-flags="--max-old-space-size=256""#));
         assert!(top_spec.additional_browser_args.contains("--v8-cache-options=code"));
+        assert!(top_spec.additional_browser_args.contains("--media-cache-size=16777216"));
         assert!(top_spec.additional_browser_args.contains("BackForwardCache"));
         assert!(!top_spec.additional_browser_args.contains("--lite-mode"));
         assert!(!top_spec.additional_browser_args.contains("--disable-gpu "));
         assert!(!top_spec.additional_browser_args.contains("--enable-low-end-device-mode"));
+        assert!(!top_spec.additional_browser_args.contains("--num-raster-threads=1"));
         assert!(!top_spec.additional_browser_args.contains("--enable-zero-copy"));
 
         let ultra = build_canonical_env_spec_for_profile(&profile_dir, false, MemoryProfile::UltraLite);
@@ -1666,6 +1717,30 @@ mod tests {
         assert_eq!(
             extract_url_host("https://GitHub.com/foo/bar"),
             Some("github.com".to_string())
+        );
+
+        // Unsolicited scripted pop-unders are always blocked (even HTTPS or about:blank)
+        assert_eq!(
+            decide_new_window_policy("https://spam-popunder.example/", false, false),
+            NewWindowPolicy::Block
+        );
+        assert_eq!(
+            decide_new_window_policy("about:blank", false, false),
+            NewWindowPolicy::Block
+        );
+        // Click-hijacked pop-unders flagged by Beyonder Shield are blocked even when user-initiated
+        assert_eq!(
+            decide_new_window_policy("https://popads.net/redirect", true, true),
+            NewWindowPolicy::Block
+        );
+        // Legitimate user-clicked links and OAuth popups remain intact
+        assert_eq!(
+            decide_new_window_policy("https://github.com/login", true, false),
+            NewWindowPolicy::OpenInTab
+        );
+        assert_eq!(
+            decide_new_window_policy("about:blank", true, false),
+            NewWindowPolicy::AllowNativePopup
         );
     }
 

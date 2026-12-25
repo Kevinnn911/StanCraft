@@ -217,10 +217,24 @@ pub fn run() {
                                 let _ = crate::hibernation::enforce_process_tree_ram_cap(budget_mb);
                             }
                         }
-                    } else if tick_count.is_multiple_of(8) {
-                        // In Turbo Lite (uncapped), only gently reclaim idle infrastructure processes every 16s;
-                        // NEVER touch active Renderer or GPU while browsing!
-                        let _ = crate::hibernation::trim_infrastructure_processes();
+                    } else {
+                        // In Turbo Lite (uncapped default):
+                        // 1. Every 10s (with 18s cooldown), if heavy streaming/SPA portals push RAM
+                        //    above 120 MB, trigger native Chromium GC + image/MSE cache eviction +
+                        //    one-shot uncapped standby release without interrupting active playback.
+                        let relief_triggered = if tick_count.is_multiple_of(5) {
+                            st_hib.run_high_water_memory_relief(
+                                &app_hib,
+                                crate::hibernation::HIGH_WATER_RELIEF_MB,
+                            )
+                        } else {
+                            false
+                        };
+                        // 2. Every 16s on normal lightweight tabs, gently reclaim only idle
+                        //    infrastructure processes without touching active Renderer or GPU.
+                        if !relief_triggered && tick_count.is_multiple_of(8) {
+                            let _ = crate::hibernation::trim_infrastructure_processes();
+                        }
                     }
 
                     // Time-based hibernation check every 10s (5 * 2s)
