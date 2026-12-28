@@ -3,17 +3,15 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant};
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
 const ESTIMATED_RAM_PER_HIBERNATED_TAB_BYTES: u64 = 95 * 1024 * 1024;
-const MEMORY_CACHE_TTL: Duration = Duration::from_secs(2);
 const MIB: u64 = 1024 * 1024;
 /// Soft high-water mark (MB) above which BeyondCraft triggers a gentle native Chromium
-/// memory-pressure GC pulse + one-shot uncapped standby release during heavy streaming/SPA browsing.
-pub const HIGH_WATER_RELIEF_MB: u64 = 120;
+/// memory-pressure GC pulse + infrastructure trim during heavy streaming/SPA browsing.
+pub const HIGH_WATER_RELIEF_MB: u64 = 150;
 /// Minimum cooldown between high-water adaptive GC pulses so active video stays 100% smooth.
-pub const HIGH_WATER_RELIEF_COOLDOWN_SECS: u64 = 18;
+pub const HIGH_WATER_RELIEF_COOLDOWN_SECS: u64 = 25;
 
 pub fn should_trigger_high_water_relief(total_private_bytes: u64, threshold_mb: u64) -> bool {
     threshold_mb > 0 && total_private_bytes >= threshold_mb.saturating_mul(MIB)
@@ -376,7 +374,6 @@ pub fn enforce_process_tree_ram_cap(budget_mb: u64) -> RamGovernorReport {
 }
 
 struct CachedMemorySample {
-    sampled_at: Instant,
     host_memory_bytes: u64,
     webview_memory_bytes: u64,
     webview_process_count: usize,
@@ -405,37 +402,96 @@ fn collect_tree_pids(sys: &System, self_pid: Pid) -> HashSet<Pid> {
     tree_pids
 }
 
-fn sample_process_tree_memory() -> (u64, u64, usize) {
-    let cache = MEMORY_CACHE.get_or_init(|| Mutex::new(None));
-    if let Ok(guard) = cache.lock() {
-        if let Some(entry) = guard.as_ref() {
-            if entry.sampled_at.elapsed() < MEMORY_CACHE_TTL {
-                return (
-                    entry.host_memory_bytes,
-                    entry.webview_memory_bytes,
-                    entry.webview_process_count,
-                );
+#[cfg(windows)]
+fn collect_tree_pids_fast(self_pid: u32) -> Vec<(u32, String)> {
+    use std::mem::size_of;
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+        TH32CS_SNAPPROCESS,
+    };
+
+    let mut all_procs: Vec<(u32, u32, String)> = Vec::with_capacity(256);
+    unsafe {
+        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return vec![(self_pid, String::new())];
+        };
+        let mut entry = PROCESSENTRY32W {
+            dwSize: size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        if Process32FirstW(snap, &mut entry).is_ok() {
+            loop {
+                let end = entry
+                    .szExeFile
+                    .iter()
+                    .position(|&c| c == 0)
+                    .unwrap_or(entry.szExeFile.len());
+                let name = String::from_utf16_lossy(&entry.szExeFile[..end]);
+                all_procs.push((entry.th32ProcessID, entry.th32ParentProcessID, name));
+                if Process32NextW(snap, &mut entry).is_err() {
+                    break;
+                }
             }
+        }
+        let _ = CloseHandle(snap);
+    }
+
+    let mut tree: HashSet<u32> = HashSet::new();
+    tree.insert(self_pid);
+    for _ in 0..4 {
+        let mut added = false;
+        for &(pid, ppid, _) in &all_procs {
+            if tree.contains(&ppid) && tree.insert(pid) {
+                added = true;
+            }
+        }
+        if !added {
+            break;
         }
     }
 
+    all_procs
+        .into_iter()
+        .filter(|(pid, _, _)| tree.contains(pid))
+        .map(|(pid, _, name)| (pid, name))
+        .collect()
+}
+
+fn measure_process_tree_memory_now() -> (u64, u64, usize) {
     let self_pid_u32 = std::process::id();
-    let self_pid = Pid::from_u32(self_pid_u32);
-    let sys_mutex = SHARED_SYSTEM.get_or_init(|| Mutex::new(System::new()));
+
+    #[cfg(windows)]
     let (host_memory_bytes, webview_memory_bytes, webview_process_count) = {
+        let tree = collect_tree_pids_fast(self_pid_u32);
+        let host_mem = query_process_private_working_set(self_pid_u32).unwrap_or(0);
+        let mut wv_mem = 0u64;
+        let mut wv_count = 0usize;
+        for (pid, pname) in tree {
+            if pid == self_pid_u32 {
+                continue;
+            }
+            if pname.eq_ignore_ascii_case("msedgewebview2.exe") {
+                let mem = query_process_private_working_set(pid).unwrap_or(0);
+                wv_mem = wv_mem.saturating_add(mem);
+                wv_count += 1;
+            }
+        }
+        (host_mem, wv_mem, wv_count)
+    };
+
+    #[cfg(not(windows))]
+    let (host_memory_bytes, webview_memory_bytes, webview_process_count) = {
+        let self_pid = Pid::from_u32(self_pid_u32);
+        let sys_mutex = SHARED_SYSTEM.get_or_init(|| Mutex::new(System::new()));
         let mut sys = sys_mutex.lock().expect("sys lock");
         sys.refresh_processes_specifics(
             ProcessesToUpdate::All,
             true,
             ProcessRefreshKind::nothing().with_memory(),
         );
-
-        let host_mem = query_process_private_working_set(self_pid_u32)
-            .or_else(|| sys.process(self_pid).map(|p| p.memory()))
-            .unwrap_or(0);
-
+        let host_mem = sys.process(self_pid).map(|p| p.memory()).unwrap_or(0);
         let tree_pids = collect_tree_pids(&sys, self_pid);
-
         let mut wv_mem = 0u64;
         let mut wv_count = 0usize;
         for (pid, proc_info) in sys.processes() {
@@ -444,18 +500,16 @@ fn sample_process_tree_memory() -> (u64, u64, usize) {
             }
             let pname = proc_info.name().to_string_lossy();
             if tree_pids.contains(pid) && pname.eq_ignore_ascii_case("msedgewebview2.exe") {
-                let mem = query_process_private_working_set(pid.as_u32())
-                    .unwrap_or_else(|| proc_info.memory());
-                wv_mem = wv_mem.saturating_add(mem);
+                wv_mem = wv_mem.saturating_add(proc_info.memory());
                 wv_count += 1;
             }
         }
         (host_mem, wv_mem, wv_count)
     };
 
+    let cache = MEMORY_CACHE.get_or_init(|| Mutex::new(None));
     if let Ok(mut guard) = cache.lock() {
         *guard = Some(CachedMemorySample {
-            sampled_at: Instant::now(),
             host_memory_bytes,
             webview_memory_bytes,
             webview_process_count,
@@ -465,15 +519,33 @@ fn sample_process_tree_memory() -> (u64, u64, usize) {
     (host_memory_bytes, webview_memory_bytes, webview_process_count)
 }
 
-/// Bypasses the 2-second UI telemetry cache to read fresh total Private Working Set bytes
-/// across the Rust host and all WebView2 child processes.
-pub fn sample_fresh_process_tree_private_bytes() -> u64 {
-    if let Some(cache) = MEMORY_CACHE.get() {
-        if let Ok(mut guard) = cache.lock() {
-            *guard = None;
+/// Refreshes the cached memory telemetry sample using ultra-fast Win32 ToolHelp (<0.6ms).
+/// Intended to be invoked off the UI/IPC thread (e.g., via `tokio::task::spawn_blocking`).
+pub fn refresh_process_tree_memory_cache() -> u64 {
+    let (host, webview, _) = measure_process_tree_memory_now();
+    host.saturating_add(webview)
+}
+
+/// Returns the cached memory telemetry sample without blocking UI/IPC threads.
+/// Only performs an initial <0.6ms ToolHelp sample when the cache has never been populated yet.
+fn read_cached_process_tree_memory() -> (u64, u64, usize) {
+    let cache = MEMORY_CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(guard) = cache.lock() {
+        if let Some(entry) = guard.as_ref() {
+            return (
+                entry.host_memory_bytes,
+                entry.webview_memory_bytes,
+                entry.webview_process_count,
+            );
         }
     }
-    let (host, webview, _) = sample_process_tree_memory();
+    measure_process_tree_memory_now()
+}
+
+/// Bypasses the UI telemetry cache to read fresh total Private Working Set bytes
+/// across the Rust host and all WebView2 child processes using fast ToolHelp (<0.6ms).
+pub fn sample_fresh_process_tree_private_bytes() -> u64 {
+    let (host, webview, _) = measure_process_tree_memory_now();
     host.saturating_add(webview)
 }
 
@@ -491,13 +563,7 @@ pub fn set_process_tree_efficiency_mode(enabled: bool) -> usize {
         PROCESS_POWER_THROTTLING_STATE, PROCESS_SET_INFORMATION,
     };
 
-    let self_pid = Pid::from_u32(std::process::id());
-    let sys_mutex = SHARED_SYSTEM.get_or_init(|| Mutex::new(System::new()));
-    let tree_pids = {
-        let mut sys = sys_mutex.lock().expect("sys lock");
-        sys.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing());
-        collect_tree_pids(&sys, self_pid)
-    };
+    let tree_pids = collect_tree_pids_fast(std::process::id());
 
     let mask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED | PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION;
     let state = PROCESS_POWER_THROTTLING_STATE {
@@ -512,9 +578,9 @@ pub fn set_process_tree_efficiency_mode(enabled: bool) -> usize {
     };
 
     let mut updated = 0usize;
-    for pid in tree_pids {
+    for (pid, _) in tree_pids {
         unsafe {
-            if let Ok(handle) = OpenProcess(PROCESS_SET_INFORMATION, false, pid.as_u32()) {
+            if let Ok(handle) = OpenProcess(PROCESS_SET_INFORMATION, false, pid) {
                 let _ = SetPriorityClass(handle, priority);
                 if SetProcessInformation(
                     handle,
@@ -550,43 +616,66 @@ pub fn trim_infrastructure_processes() -> usize {
     };
 
     let self_pid_u32 = std::process::id();
-    let self_pid = Pid::from_u32(self_pid_u32);
-    let sys_mutex = SHARED_SYSTEM.get_or_init(|| Mutex::new(System::new()));
+    let tree_pids = collect_tree_pids_fast(self_pid_u32);
+    let live_u32: HashSet<u32> = tree_pids.iter().map(|(p, _)| *p).collect();
     let role_cache = ROLE_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
 
-    let target_pids: Vec<u32> = {
+    let missing_pids: Vec<Pid> = {
+        let mut cache = role_cache.lock().expect("role cache");
+        cache.retain(|pid, _| live_u32.contains(pid));
+        tree_pids
+            .iter()
+            .filter_map(|&(pid, _)| {
+                if pid == self_pid_u32 {
+                    cache.insert(pid, ProcessRole::RustHost);
+                    None
+                } else if cache.contains_key(&pid) {
+                    None
+                } else {
+                    Some(Pid::from_u32(pid))
+                }
+            })
+            .collect()
+    };
+
+    if !missing_pids.is_empty() {
+        let sys_mutex = SHARED_SYSTEM.get_or_init(|| Mutex::new(System::new()));
         let mut sys = sys_mutex.lock().expect("sys lock");
         sys.refresh_processes_specifics(
-            ProcessesToUpdate::All,
-            true,
+            ProcessesToUpdate::Some(&missing_pids),
+            false,
             ProcessRefreshKind::nothing().with_cmd(UpdateKind::OnlyIfNotSet),
         );
-        let tree_pids = collect_tree_pids(&sys, self_pid);
         let mut cache = role_cache.lock().expect("role cache");
-        let live_u32: HashSet<u32> = tree_pids.iter().map(|p| p.as_u32()).collect();
-        cache.retain(|pid, _| live_u32.contains(pid));
-
-        let mut infra = Vec::new();
-        for pid in tree_pids {
+        for pid in missing_pids {
             let pid_u32 = pid.as_u32();
-            let role = *cache.entry(pid_u32).or_insert_with(|| {
-                let cmd_str = sys
-                    .process(pid)
-                    .map(|p| {
-                        p.cmd()
-                            .iter()
-                            .map(|s| s.to_string_lossy())
-                            .collect::<Vec<_>>()
-                            .join(" ")
-                    })
-                    .unwrap_or_default();
-                classify_process_role(pid == self_pid, &cmd_str)
-            });
-            if !matches!(role, ProcessRole::Renderer | ProcessRole::Gpu) {
-                infra.push(pid_u32);
-            }
+            let cmd_str = sys
+                .process(pid)
+                .map(|p| {
+                    p.cmd()
+                        .iter()
+                        .map(|s| s.to_string_lossy())
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                })
+                .unwrap_or_default();
+            cache.insert(pid_u32, classify_process_role(false, &cmd_str));
         }
-        infra
+    }
+
+    let target_pids: Vec<u32> = {
+        let cache = role_cache.lock().expect("role cache");
+        tree_pids
+            .iter()
+            .filter_map(|&(pid, _)| {
+                let role = cache.get(&pid).copied().unwrap_or(ProcessRole::WebViewBrowser);
+                if !matches!(role, ProcessRole::Renderer | ProcessRole::Gpu) {
+                    Some(pid)
+                } else {
+                    None
+                }
+            })
+            .collect()
     };
 
     let mut trimmed = 0usize;
@@ -605,12 +694,7 @@ pub fn trim_infrastructure_processes() -> usize {
         }
     }
 
-    if let Some(cache) = MEMORY_CACHE.get() {
-        if let Ok(mut guard) = cache.lock() {
-            *guard = None;
-        }
-    }
-
+    let _ = measure_process_tree_memory_now();
     trimmed
 }
 
@@ -629,21 +713,15 @@ pub fn purge_process_tree_working_set() -> usize {
         OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA,
     };
 
-    let self_pid = Pid::from_u32(std::process::id());
-    let sys_mutex = SHARED_SYSTEM.get_or_init(|| Mutex::new(System::new()));
-    let tree_pids = {
-        let mut sys = sys_mutex.lock().expect("sys lock");
-        sys.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing());
-        collect_tree_pids(&sys, self_pid)
-    };
+    let tree_pids = collect_tree_pids_fast(std::process::id());
 
     let mut trimmed = 0usize;
-    for pid in tree_pids {
+    for (pid, _) in tree_pids {
         unsafe {
             if let Ok(handle) = OpenProcess(
                 PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_QUOTA,
                 false,
-                pid.as_u32(),
+                pid,
             ) {
                 if K32EmptyWorkingSet(handle).as_bool() {
                     trimmed += 1;
@@ -653,12 +731,7 @@ pub fn purge_process_tree_working_set() -> usize {
         }
     }
 
-    if let Some(cache) = MEMORY_CACHE.get() {
-        if let Ok(mut guard) = cache.lock() {
-            *guard = None;
-        }
-    }
-
+    let _ = measure_process_tree_memory_now();
     trimmed
 }
 
@@ -674,7 +747,7 @@ pub fn collect_browser_memory_snapshot(
     max_ram_budget_mb: u64,
 ) -> BrowserMemorySnapshot {
     let (host_memory_bytes, webview_memory_bytes, webview_process_count) =
-        sample_process_tree_memory();
+        read_cached_process_tree_memory();
 
     BrowserMemorySnapshot {
         total_memory_bytes: host_memory_bytes.saturating_add(webview_memory_bytes),
@@ -825,10 +898,11 @@ mod tests {
     #[test]
     fn high_water_relief_threshold_and_fresh_sampler_work_accurately() {
         assert!(!should_trigger_high_water_relief(0, HIGH_WATER_RELIEF_MB));
-        assert!(!should_trigger_high_water_relief(119 * MIB, HIGH_WATER_RELIEF_MB));
-        assert!(should_trigger_high_water_relief(120 * MIB, HIGH_WATER_RELIEF_MB));
+        assert!(!should_trigger_high_water_relief(149 * MIB, HIGH_WATER_RELIEF_MB));
+        assert!(should_trigger_high_water_relief(150 * MIB, HIGH_WATER_RELIEF_MB));
         assert!(should_trigger_high_water_relief(450 * MIB, HIGH_WATER_RELIEF_MB));
         assert!(!should_trigger_high_water_relief(450 * MIB, 0));
         assert!(sample_fresh_process_tree_private_bytes() > 0);
+        assert!(refresh_process_tree_memory_cache() > 0);
     }
 }

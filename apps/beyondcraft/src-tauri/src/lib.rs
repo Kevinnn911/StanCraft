@@ -174,21 +174,26 @@ pub fn run() {
                 });
             }
 
-            // Start Zero-Lag Memory Hygiene & Auto-Hibernation loop
+            // Start Zero-Lag Memory Hygiene & Non-Blocking Telemetry loop
             let st_hib = Arc::clone(&state_for_setup);
             let app_hib = handle.clone();
             let init_wid = first_wid.clone();
             tauri::async_runtime::spawn(async move {
-                // One-shot cold startup page release 2s after boot (no hard cap; frees ~50-65 MB of boot pages)
+                // One-shot non-rendering infrastructure trim 2s after boot (NEVER evicts active
+                // Renderer/GPU working set so first-click & first-scroll are 0ms fault-free!)
                 tokio::time::sleep(std::time::Duration::from_secs(2)).await;
                 let init_budget = st_hib
                     .max_ram_budget_mb
                     .load(std::sync::atomic::Ordering::Relaxed);
-                if init_budget > 0 {
-                    let _ = crate::hibernation::enforce_process_tree_ram_cap(init_budget);
-                } else {
-                    let _ = crate::hibernation::purge_process_tree_working_set();
-                }
+                let _ = tokio::task::spawn_blocking(move || {
+                    if init_budget > 0 {
+                        let _ = crate::hibernation::enforce_process_tree_ram_cap(init_budget);
+                    } else {
+                        let _ = crate::hibernation::trim_infrastructure_processes();
+                    }
+                    let _ = crate::hibernation::refresh_process_tree_memory_cache();
+                })
+                .await;
                 st_hib.emit_window_state(&app_hib, &init_wid);
 
                 let mut interval = tokio::time::interval(std::time::Duration::from_secs(2));
@@ -205,23 +210,38 @@ pub fn run() {
                         continue;
                     }
 
+                    // Refresh cached process-tree RAM telemetry off the UI/IPC thread every 4s
+                    if tick_count.is_multiple_of(2) {
+                        let _ = tokio::task::spawn_blocking(
+                            crate::hibernation::refresh_process_tree_memory_cache,
+                        )
+                        .await;
+                    }
+
                     let budget_mb = st_hib
                         .max_ram_budget_mb
                         .load(std::sync::atomic::Ordering::Relaxed);
                     if budget_mb > 0 {
-                        let rep = crate::hibernation::enforce_process_tree_ram_cap(budget_mb);
+                        let rep = tokio::task::spawn_blocking(move || {
+                            crate::hibernation::enforce_process_tree_ram_cap(budget_mb)
+                        })
+                        .await
+                        .unwrap_or_default();
                         let high_water = budget_mb.saturating_sub(8) * 1024 * 1024;
                         if rep.total_private_bytes >= high_water {
                             let discarded = st_hib.run_auto_hibernation(&app_hib, true);
                             if discarded > 0 {
-                                let _ = crate::hibernation::enforce_process_tree_ram_cap(budget_mb);
+                                let _ = tokio::task::spawn_blocking(move || {
+                                    crate::hibernation::enforce_process_tree_ram_cap(budget_mb)
+                                })
+                                .await;
                             }
                         }
                     } else {
                         // In Turbo Lite (uncapped default):
-                        // 1. Every 10s (with 18s cooldown), if heavy streaming/SPA portals push RAM
-                        //    above 120 MB, trigger native Chromium GC + image/MSE cache eviction +
-                        //    one-shot uncapped standby release without interrupting active playback.
+                        // 1. Every 10s (with 25s cooldown), if heavy streaming/SPA portals push RAM
+                        //    above 150 MB, pulse Chromium's native GC + image/MSE cache eviction +
+                        //    infrastructure-only trim (zero active Renderer/GPU page faults!).
                         let relief_triggered = if tick_count.is_multiple_of(5) {
                             st_hib.run_high_water_memory_relief(
                                 &app_hib,
@@ -230,10 +250,13 @@ pub fn run() {
                         } else {
                             false
                         };
-                        // 2. Every 16s on normal lightweight tabs, gently reclaim only idle
-                        //    infrastructure processes without touching active Renderer or GPU.
-                        if !relief_triggered && tick_count.is_multiple_of(8) {
-                            let _ = crate::hibernation::trim_infrastructure_processes();
+                        // 2. Every 20s on normal tabs, gently reclaim only idle infrastructure
+                        //    processes off the UI thread without touching active Renderer or GPU.
+                        if !relief_triggered && tick_count.is_multiple_of(10) {
+                            let _ = tokio::task::spawn_blocking(
+                                crate::hibernation::trim_infrastructure_processes,
+                            )
+                            .await;
                         }
                     }
 

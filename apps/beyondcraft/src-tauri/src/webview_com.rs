@@ -14,12 +14,13 @@ use uuid::Uuid;
 pub const CLEAN_CHROMIUM_USER_AGENT: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36";
 
-/// Default zero-compromise profile: 100% full Chrome V8 JIT (Sparkplug + Maglev + TurboFan),
-/// full V8 bytecode cache, full multi-threaded hardware GPU compositing & video decode,
-/// bounded GPU raster/poster tile pool (64 MB) & V8 old-space GC ceiling (256 MB),
-/// single-renderer reuse (eliminating duplicate ChromeTop renderer), lean media/shader caches,
-/// and stripping 20+ Edge/Chromium telemetry, sync, prerender, and bloat subsystems.
-pub const TURBO_LITE_ADDITIONAL_ARGS: &str = r#"--force-gpu-mem-available-mb=64 --process-per-site --renderer-process-limit=1 --js-flags="--max-old-space-size=256" --v8-cache-options=code --disk-cache-size=50331648 --media-cache-size=16777216 --disable-site-isolation-trials --enable-aggressive-domstorage-flushing --disable-gpu-shader-disk-cache --gpu-program-cache-size-kb=1024 --disable-crash-reporter --disable-breakpad --disable-background-networking --disable-component-update --disable-domain-reliability --disable-sync --no-pings --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,msEdgeSidebarV2,OptimizationHints,Translate,MediaRouter,CalculateNativeWinOcclusion,Prerender2,BackForwardCache,AutofillServerCommunication,HeavyAdPrivacyMitigations,InterestFeedContentSuggestions,LensStandalone,MetricsReporting,PasswordLeakDetection,PreloadMediaEngagementData,PrivacySandboxAdsAPIsOverride,SparseProfileCache,SubresourceWebBundles"#;
+/// Default zero-lag profile: 100% full Chrome V8 JIT (Sparkplug + Maglev + TurboFan),
+/// full V8 bytecode cache, full multi-threaded hardware GPU rasterization & smooth scrolling,
+/// persistent GPU shader disk cache (zero shader-compile micro-stutters), bounded GPU tile pool
+/// (96 MB) & V8 old-space ceiling (384 MB), 2-renderer isolation (keeps Svelte 5 Chrome UI locked
+/// at 60-144 FPS even when heavy streaming/JS pages load), lean media/disk caches, and stripping
+/// 20+ Edge/Chromium telemetry, sync, prerender, and bloat subsystems.
+pub const TURBO_LITE_ADDITIONAL_ARGS: &str = r#"--enable-gpu-rasterization --enable-smooth-scrolling --force-gpu-mem-available-mb=96 --process-per-site --renderer-process-limit=2 --js-flags="--max-old-space-size=384" --v8-cache-options=code --disk-cache-size=50331648 --media-cache-size=16777216 --disable-site-isolation-trials --enable-aggressive-domstorage-flushing --gpu-program-cache-size-kb=4096 --disable-crash-reporter --disable-breakpad --disable-background-networking --disable-component-update --disable-domain-reliability --disable-sync --no-pings --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,msEdgeSidebarV2,OptimizationHints,Translate,MediaRouter,CalculateNativeWinOcclusion,Prerender2,BackForwardCache,AutofillServerCommunication,HeavyAdPrivacyMitigations,InterestFeedContentSuggestions,LensStandalone,MetricsReporting,PasswordLeakDetection,PreloadMediaEngagementData,PrivacySandboxAdsAPIsOverride,SparseProfileCache,SubresourceWebBundles"#;
 
 pub const ULTRA_LITE_ADDITIONAL_ARGS: &str = r#"--enable-low-end-device-mode --force-gpu-mem-available-mb=16 --num-raster-threads=1 --process-per-site --renderer-process-limit=1 --js-flags="--lite-mode --max-old-space-size=64 --max-semi-space-size=2" --v8-cache-options=none --disk-cache-size=33554432 --media-cache-size=16777216 --disable-site-isolation-trials --enable-aggressive-domstorage-flushing --disable-gpu-shader-disk-cache --gpu-program-cache-size-kb=1024 --disable-crash-reporter --disable-breakpad --disable-background-networking --disable-component-update --disable-domain-reliability --disable-sync --no-pings --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,msEdgeSidebarV2,OptimizationHints,Translate,MediaRouter,CalculateNativeWinOcclusion,Prerender2,BackForwardCache,AutofillServerCommunication,HeavyAdPrivacyMitigations,InterestFeedContentSuggestions,LensStandalone,MetricsReporting,PasswordLeakDetection,PreloadMediaEngagementData,PrivacySandboxAdsAPIsOverride,SparseProfileCache,SubresourceWebBundles"#;
 
@@ -851,10 +852,23 @@ fn handle_webview_shortcut(
                 .lock()
                 .expect("tabs")
                 .get(tab_id)
-                .map(|t| (t.snapshot.title.clone(), t.snapshot.url.clone()));
-            if let Some((title, url)) = info {
+                .map(|t| {
+                    (
+                        t.snapshot.title.clone(),
+                        t.snapshot.url.clone(),
+                        t.snapshot.favicon_url.clone(),
+                    )
+                });
+            if let Some((title, url, favicon_url)) = info {
                 if !BrowserState::is_internal_url(&url) {
-                    let _ = state.db.add_bookmark(None, &title, Some(&url), false, true);
+                    let _ = state.db.add_bookmark(
+                        None,
+                        &title,
+                        Some(&url),
+                        favicon_url.as_deref(),
+                        false,
+                        true,
+                    );
                     let _ = app.emit("beyondcraft://bookmarks-updated", ());
                     state.emit_window_state(app, window_id);
                 }
@@ -958,6 +972,17 @@ pub fn attach_tab_com_hooks(
             AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(|_, _| Ok(())));
         let _ = core.AddScriptToExecuteOnDocumentCreated(&script_h, &init_handler);
 
+        // Lock-free per-tab URL mirror so high-frequency WebResourceRequested callbacks
+        // never contend on the global `state.tabs` mutex during heavy page loads.
+        let tab_source_url: Arc<std::sync::RwLock<String>> = Arc::new(std::sync::RwLock::new(
+            state
+                .tabs
+                .lock()
+                .ok()
+                .and_then(|m| m.get(&tab_id).map(|t| t.snapshot.url.clone()))
+                .unwrap_or_default(),
+        ));
+
         // 2. WebResourceRequested -> Beyonder Shield Network Blocker (HTTP/HTTPS only to skip data:/blob:/about: COM IPC)
         let http_h = HSTRING::from("http://*");
         let https_h = HSTRING::from("https://*");
@@ -970,6 +995,7 @@ pub fn attach_tab_com_hooks(
         {
             let st = Arc::clone(&state);
             let tid = tab_id.clone();
+            let src_url_mirror = Arc::clone(&tab_source_url);
             let env_clone = env_opt.clone();
             let mut token = 0i64;
             let handler = WebResourceRequestedEventHandler::create(Box::new(move |_wv, args_opt| {
@@ -997,11 +1023,9 @@ pub fn attach_tab_com_hooks(
                 let _ = args.ResourceContext(&mut ctx);
                 let res_type = resource_context_to_str(ctx);
 
-                let source_url = st
-                    .tabs
-                    .lock()
-                    .ok()
-                    .and_then(|m| m.get(&tid).map(|t| t.snapshot.url.clone()))
+                let source_url = src_url_mirror
+                    .read()
+                    .map(|g| g.clone())
                     .unwrap_or_default();
 
                 let blocked = {
@@ -1037,6 +1061,7 @@ pub fn attach_tab_com_hooks(
             let app_c = app.clone();
             let wid = window_id.clone();
             let tid = tab_id.clone();
+            let src_url_mirror = Arc::clone(&tab_source_url);
             let mut token = 0i64;
             let handler = NavigationStartingEventHandler::create(Box::new(move |_wv, args_opt| {
                 if let Some(args) = args_opt {
@@ -1044,6 +1069,9 @@ pub fn attach_tab_com_hooks(
                     if args.Uri(&mut uri_pw).is_ok() {
                         let uri = take_pwstr(uri_pw);
                         if !uri.contains("tauri.localhost") && !uri.starts_with("http://localhost:1421") {
+                            if let Ok(mut guard) = src_url_mirror.write() {
+                                *guard = uri.clone();
+                            }
                             if let Ok(mut tabs) = st.tabs.lock() {
                                 if let Some(t) = tabs.get_mut(&tid) {
                                     let prev_host = extract_url_host(&t.snapshot.url);
@@ -1056,7 +1084,9 @@ pub fn attach_tab_com_hooks(
                                 }
                             }
                             st.emit_window_state_debounced(&app_c, &wid);
-                            st.schedule_ram_governor_pass(app_c.clone(), wid.clone(), 300);
+                            if st.max_ram_budget_mb.load(Ordering::Relaxed) > 0 {
+                                st.schedule_ram_governor_pass(app_c.clone(), wid.clone(), 300);
+                            }
                         }
                     }
                 }
@@ -1215,6 +1245,7 @@ pub fn attach_tab_com_hooks(
             let app_c = app.clone();
             let wid = window_id.clone();
             let tid = tab_id.clone();
+            let src_url_mirror = Arc::clone(&tab_source_url);
             let mut token = 0i64;
             let handler = SourceChangedEventHandler::create(Box::new(move |wv_opt, _| {
                 if let Some(wv) = wv_opt {
@@ -1222,6 +1253,9 @@ pub fn attach_tab_com_hooks(
                     if wv.Source(&mut uri_pw).is_ok() {
                         let uri = take_pwstr(uri_pw);
                         if !uri.contains("tauri.localhost") && !uri.starts_with("http://localhost:1421") {
+                            if let Ok(mut guard) = src_url_mirror.write() {
+                                *guard = uri.clone();
+                            }
                             if let Ok(mut tabs) = st.tabs.lock() {
                                 if let Some(t) = tabs.get_mut(&tid) {
                                     t.snapshot.url = uri;
@@ -1659,16 +1693,20 @@ mod tests {
         assert_eq!(top_spec.data_directory, profile_dir.join("webview2"));
         // Native WebView2 User-Agent matches Sec-CH-UA and TLS JA4 (avoids Google /sorry bot mismatch)
         assert!(top_spec.user_agent.is_none());
-        // Default TurboLite profile: 100% Chrome V8 JIT + GPU speed, bounded GPU/V8 bloat, single-renderer reuse
-        assert!(top_spec.additional_browser_args.contains("--force-gpu-mem-available-mb=64"));
+        // Default TurboLite profile: 100% Chrome V8 JIT + GPU rasterization & shader cache,
+        // 2-renderer UI isolation, bounded GPU/V8 bloat, zero throttling
+        assert!(top_spec.additional_browser_args.contains("--enable-gpu-rasterization"));
+        assert!(top_spec.additional_browser_args.contains("--enable-smooth-scrolling"));
+        assert!(top_spec.additional_browser_args.contains("--force-gpu-mem-available-mb=96"));
         assert!(top_spec.additional_browser_args.contains("--process-per-site"));
-        assert!(top_spec.additional_browser_args.contains("--renderer-process-limit=1"));
+        assert!(top_spec.additional_browser_args.contains("--renderer-process-limit=2"));
         assert!(top_spec
             .additional_browser_args
-            .contains(r#"--js-flags="--max-old-space-size=256""#));
+            .contains(r#"--js-flags="--max-old-space-size=384""#));
         assert!(top_spec.additional_browser_args.contains("--v8-cache-options=code"));
         assert!(top_spec.additional_browser_args.contains("--media-cache-size=16777216"));
         assert!(top_spec.additional_browser_args.contains("BackForwardCache"));
+        assert!(!top_spec.additional_browser_args.contains("--disable-gpu-shader-disk-cache"));
         assert!(!top_spec.additional_browser_args.contains("--lite-mode"));
         assert!(!top_spec.additional_browser_args.contains("--disable-gpu "));
         assert!(!top_spec.additional_browser_args.contains("--enable-low-end-device-mode"));

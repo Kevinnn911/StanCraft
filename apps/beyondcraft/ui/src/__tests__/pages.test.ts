@@ -204,9 +204,9 @@ function makeApi(): BeyondCraftApi {
 }
 
 describe("BeyondCraft Svelte 5 Internal Pages", () => {
-  it("NewTabPage respects DuckDuckGo search engine placeholder and submits query", async () => {
+  it("NewTabPage respects DuckDuckGo search engine placeholder, renders real Quick Access logos, and illuminates dot grid on pointer move", async () => {
     const api = makeApi();
-    render(NewTabPage, {
+    const { container } = render(NewTabPage, {
       props: {
         snapshot: { ...snapshot, default_search_engine: "duckduckgo" },
         bookmarks: [],
@@ -215,6 +215,19 @@ describe("BeyondCraft Svelte 5 Internal Pages", () => {
     });
 
     expect(screen.getByText("42")).toBeInTheDocument();
+    // Authentic brand SVG logos for default Quick Access shortcuts
+    expect(container.querySelector('[data-brand="google"]')).toBeInTheDocument();
+    expect(container.querySelector('[data-brand="github"]')).toBeInTheDocument();
+    expect(container.querySelector('[data-brand="youtube"]')).toBeInTheDocument();
+    expect(container.querySelector('[data-brand="rust"]')).toBeInTheDocument();
+
+    // Interactive cursor-illuminated dot-grid spotlight layer exists and fades smoothly on leave
+    const glowLayer = screen.getByTestId("dot-grid-glow");
+    expect(glowLayer).toBeInTheDocument();
+    await fireEvent.pointerMove(container.firstElementChild!, { clientX: 240, clientY: 180 });
+    await fireEvent.pointerLeave(container.firstElementChild!);
+    expect(glowLayer.style.opacity).toBe("0");
+
     const input = screen.getByPlaceholderText(/Search DuckDuckGo or enter URL/i);
     await fireEvent.input(input, { target: { value: "rust async runtime" } });
     await fireEvent.submit(input.closest("form")!);
@@ -223,6 +236,30 @@ describe("BeyondCraft Svelte 5 Internal Pages", () => {
       tabId: "tab-1",
       input: "rust async runtime",
     });
+  });
+
+  it("NewTabPage renders saved bookmark real favicon for custom sites", () => {
+    const api = makeApi();
+    const { container } = render(NewTabPage, {
+      props: {
+        snapshot,
+        bookmarks: [
+          {
+            id: "bm-custom",
+            parent_id: null,
+            title: "My Portal",
+            url: "https://portal.example.org/home",
+            favicon_url: "https://portal.example.org/icon.png",
+            is_folder: false,
+            on_toolbar: true,
+            created_at: "",
+          },
+        ],
+        api,
+      },
+    });
+    const img = container.querySelector('img[src="https://portal.example.org/icon.png"]');
+    expect(img).toBeInTheDocument();
   });
 
   it("ExtensionsPage displays MV3 compatibility warnings and switches to Userscripts tab", async () => {

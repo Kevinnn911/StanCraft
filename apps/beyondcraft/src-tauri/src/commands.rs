@@ -564,7 +564,7 @@ pub async fn sync_omnibox_popup(
     }
 
     if needs_layout {
-        state.sync_window_layout(&app, &wid);
+        state.sync_omnibox_overlay_only(&app, &wid);
     }
     let _ = app.emit("beyondcraft://omnibox-updated", &payload);
     if overlay_changed {
@@ -794,6 +794,7 @@ pub struct AddBookmarkInput {
     pub parent_id: Option<String>,
     pub title: String,
     pub url: Option<String>,
+    pub favicon_url: Option<String>,
     pub is_folder: bool,
     pub on_toolbar: bool,
 }
@@ -810,6 +811,7 @@ pub fn add_bookmark(
             input.parent_id.as_deref(),
             &input.title,
             input.url.as_deref(),
+            input.favicon_url.as_deref(),
             input.is_folder,
             input.on_toolbar,
         )

@@ -27,6 +27,7 @@
     VolumeX,
     X,
   } from "@lucide/svelte";
+  import SiteLogo from "../components/SiteLogo.svelte";
   import { extractDomain, formatRam, searchEngineLabel, type BeyondCraftApi } from "../lib/tauri";
   import type {
     Bookmark,
@@ -297,6 +298,7 @@
         window_id: snapshot.window_id,
         title: activeTab.title || extractDomain(activeTab.url) || activeTab.url,
         url: activeTab.url,
+        favicon_url: activeTab.favicon_url,
         is_folder: false,
         on_toolbar: true,
       });
@@ -735,9 +737,12 @@
                   tabId: activeTab?.id,
                   input: bm.url,
                 })}
-              class="max-w-[140px] truncate rounded px-2 py-0.5 text-sc-fg-secondary transition-colors hover:bg-sc-hover hover:text-sc-fg"
+              class="inline-flex max-w-[155px] shrink-0 items-center gap-1.5 rounded px-2 py-0.5 text-sc-fg-secondary transition-colors hover:bg-sc-hover hover:text-sc-fg"
             >
-              {bm.title}
+              {#if bm.url}
+                <SiteLogo url={bm.url} title={bm.title} faviconUrl={bm.favicon_url ?? null} size={13} />
+              {/if}
+              <span class="truncate">{bm.title}</span>
             </button>
           {/each}
         {/if}

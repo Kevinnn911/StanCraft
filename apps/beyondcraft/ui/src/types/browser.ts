@@ -108,6 +108,7 @@ export interface Bookmark {
   parent_id: string | null;
   title: string;
   url: string | null;
+  favicon_url?: string | null;
   is_folder: boolean;
   on_toolbar: boolean;
   created_at: string;

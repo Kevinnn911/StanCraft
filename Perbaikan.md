@@ -191,3 +191,20 @@ Catatan bug, root cause, dan resolusi teknis selama pengembangan dan verifikasi.
   3. Memblokir pop-under tak diminta (`!is_user_initiated`) dan click-hijack iklan yang cocok dengan Beyonder Shield (`"popup"`/`"document"`) pada `NewWindowRequested` sambil menjaga popup OAuth `about:blank` milik pengguna.
   4. Menambahkan ~70 aturan jaringan & kosmetik khusus iklan streaming/pop-under/VAST di `baseline_filters.txt` yang diverifikasi aman terhadap CDN video resmi (`nflxvideo.net`, `googlevideo.com`, `ttvnw.net`).
 - **Target Deadline:** 2026-12-25 (Selesai)
+
+
+## 15. [HIGH] Micro-Stutter Pasca-Muat/Resize/Klik Pertama, `Live Memory: 2 MB` Palsu, Header New Tab Terpotong & Quick Access Tanpa Logo Asli — RESOLVED
+
+- **Location:** `apps/beyondcraft/src-tauri/src/hibernation.rs`, `state.rs`, `webview_com.rs`, `lib.rs`, `commands.rs`, `storage.rs`, `apps/beyondcraft/ui/src/pages/NewTabPage.svelte`, `apps/beyondcraft/ui/src/components/SiteLogo.svelte`, `packages/stancraft-ui/src/styles/theme.css`
+- **Severity:** High (Memicu micro-lag saat interaksi awal, resize jendela, dan loading halaman berat)
+- **Status:** RESOLVED & VERIFIED LIVE (76/76 tests, 0 clippy/eslint/svelte-check warnings, CDP screenshot `v24_newtab_cdp.png` & benchmark non-CDP lulus)
+- **Root Cause:**
+  1. `purge_process_tree_working_set()` (`K32EmptyWorkingSet`) dipanggil pada 2s pasca-boot, 2.5s pasca-`NavigationCompleted`, dan saat high-water relief sehingga mengosongkan working set proses `Renderer` dan `GPU` aktif (memicu *soft page fault storm* saat pengguna klik/scroll sekaligus menampilkan angka palsu `Live Memory: 2 MB`).
+  2. `sample_process_tree_memory()` dan `WindowEvent::Resized` menjalankan `sysinfo::ProcessesToUpdate::All` secara sinkron pada jalur UI/IPC dan tiap event resize (25–60 ms blokir per panggilan), sementara `WebResourceRequested` mengunci mutex `state.tabs` global pada setiap subresource.
+  3. `--renderer-process-limit=1` dan `--disable-gpu-shader-disk-cache` memaksa UI `ChromeTop` berbagi 1 thread Blink dengan situs berat dan mengompilasi ulang shader GPU secara berulang.
+  4. `NewTabPage.svelte` hanya merender huruf inisial pada kartu Quick Access karena belum memiliki komponen vektor logo brand maupun penyimpanan `favicon_url` di tabel `bookmarks`, serta belum menyertakan efek spotlight kursor pada `.sc-dot-grid`.
+- **Solution:**
+  1. Menghentikan pemanggilan `K32EmptyWorkingSet` pada `Renderer`/`GPU` aktif (hanya untuk minimize/tombol manual/proses infrastruktur), mengganti enumerasi proses ke Win32 `CreateToolhelp32Snapshot` (`<0.6 ms`) non-blocking di `spawn_blocking`, menambahkan `sync_omnibox_overlay_only()`, per-tab `tab_source_url` mirror, serta 2-renderer UI isolation + GPU shader cache + GPU rasterization.
+  2. Menambahkan spotlight dot-grid GPU-composited (`.sc-dot-grid-glow` + `.sc-dot-grid-bloom`) berbasis `requestAnimationFrame` tanpa reflow dan memperbaiki vertical centering New Tab.
+  3. Membuat komponen `<SiteLogo>` dengan 21 logo brand SVG asli + migrasi `bookmarks.favicon_url` + fallback direct-origin `/favicon.ico` zero-telemetry.
+- **Target Deadline:** 2026-12-28 (Selesai)

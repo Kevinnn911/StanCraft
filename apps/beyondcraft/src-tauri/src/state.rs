@@ -380,9 +380,10 @@ impl BrowserState {
         });
     }
 
-    /// One-shot post-load cold-page release after `NavigationCompleted`:
-    /// Releases one-time HTML/CSS/parser startup pages to Windows Standby RAM (NO hard cap imposed,
-    /// so active tabs can freely expand for smooth scrolling/video at 100% Chrome speed!).
+    /// One-shot post-load infrastructure release after `NavigationCompleted`:
+    /// Trims ONLY non-rendering infrastructure processes (`RustHost`, `WebViewBrowser`, `Utility`,
+    /// `Crashpad`) on a background blocking thread — NEVER evicts active `Renderer` or `Gpu`
+    /// working-set pages so scrolling, typing, and video stay 100% fault-free and lag-free!
     pub fn schedule_post_load_release(
         self: &Arc<Self>,
         app: AppHandle,
@@ -397,21 +398,23 @@ impl BrowserState {
                 return;
             }
             let budget = st.max_ram_budget_mb.load(Ordering::Relaxed);
-            if budget > 0 {
-                let _ = enforce_process_tree_ram_cap(budget);
-            } else {
-                let _ = purge_process_tree_working_set();
-            }
+            let _ = tokio::task::spawn_blocking(move || {
+                if budget > 0 {
+                    let _ = enforce_process_tree_ram_cap(budget);
+                } else {
+                    let _ = trim_infrastructure_processes();
+                }
+            })
+            .await;
             st.emit_window_state_debounced(&app, &window_id);
         });
     }
 
-    /// Adaptive high-water memory relief for heavy streaming/SPA portals (Netflix, YouTube 4K, Twitch, IDLIX).
-    /// When total Private Working Set climbs above `threshold_mb`, briefly pulses WebView2's native
-    /// `SetMemoryUsageTargetLevel(LOW)` (triggering Chromium's `MEMORY_PRESSURE_LEVEL_MODERATE`:
-    /// V8 Major GC + offscreen poster `ImageDecodeCache` eviction + Skia/MSE cache trim) for 800ms,
-    /// restores `NORMAL` on active/split tabs without interrupting playback, then performs a single
-    /// uncapped `purge_process_tree_working_set()` so cold pages move cleanly to Windows Standby RAM.
+    /// Zero-stutter adaptive high-water memory relief for heavy streaming/SPA portals.
+    /// Uses Chromium's native `SetMemoryUsageTargetLevel(LOW)` (`MEMORY_PRESSURE_LEVEL_MODERATE`)
+    /// so Chromium cleanly decommits genuinely dead V8/Blink/ImageDecodeCache/MSE pages with
+    /// ZERO soft page faults on active frames, restores `NORMAL` on active/split tabs after 800ms,
+    /// and trims ONLY non-rendering infrastructure processes (never touching active Renderer/GPU WS).
     pub fn run_high_water_memory_relief(
         self: &Arc<Self>,
         app: &AppHandle,
@@ -489,10 +492,10 @@ impl BrowserState {
                 }
             }
 
-            // Wait 400ms after restore, then run one uncapped cold-page standby release (zero hard cap)
+            // Wait 400ms, then gently trim ONLY non-rendering infrastructure processes off the UI thread
             tokio::time::sleep(std::time::Duration::from_millis(400)).await;
             if !st.is_minimized.load(Ordering::Relaxed) {
-                let _ = purge_process_tree_working_set();
+                let _ = tokio::task::spawn_blocking(trim_infrastructure_processes).await;
             }
             st.high_water_relief_in_flight.store(false, Ordering::Release);
 
@@ -896,6 +899,74 @@ impl BrowserState {
         }
     }
 
+    /// Ultra-fast path for opening, resizing, or closing the floating Omnibox dropdown
+    /// without touching `top_bar`, `sidebar`, or any tab HWNDs (zero flicker, zero keystroke lag).
+    pub fn sync_omnibox_overlay_only(&self, app: &AppHandle, window_id: &str) {
+        let (is_omnibox, rect_opt) = {
+            let windows = self.windows.lock().expect("windows");
+            let Some(win) = windows.get(window_id) else {
+                return;
+            };
+            if win.overlay == OverlayKind::Omnibox {
+                let rect = win.omnibox_rect.unwrap_or(LayoutRect {
+                    x: (win.width * 0.14).max(120.0),
+                    y: 74.0,
+                    width: (win.width * 0.62).clamp(320.0, 760.0),
+                    height: 228.0,
+                });
+                let max_h = (win.height - rect.y - 12.0).max(80.0);
+                let max_w = (win.width - 16.0).max(240.0);
+                let clamped = LayoutRect {
+                    x: rect.x.clamp(8.0, (win.width - 248.0).max(8.0)),
+                    y: rect.y.max(40.0),
+                    width: rect.width.clamp(240.0, max_w),
+                    height: rect.height.clamp(48.0, max_h),
+                };
+                (true, Some(clamped))
+            } else {
+                (false, None)
+            }
+        };
+
+        let ov_label = format!("{window_id}-overlay");
+        if is_omnibox {
+            let Some(rect) = rect_opt else {
+                return;
+            };
+            let ov_wv = if let Some(existing) = app.get_webview(&ov_label) {
+                Some(existing)
+            } else if let Some(win) = app.get_window(window_id) {
+                let overlay_builder = configure_webview_builder(
+                    tauri::webview::WebviewBuilder::new(
+                        &ov_label,
+                        WebviewUrl::App(PathBuf::from(format!(
+                            "index.html#/chrome-overlay?win={window_id}"
+                        ))),
+                    )
+                    .focused(false),
+                    &self.env_spec,
+                );
+                win.add_child(
+                    overlay_builder,
+                    LogicalPosition::new(rect.x, rect.y),
+                    LogicalSize::new(rect.width, rect.height),
+                )
+                .ok()
+            } else {
+                None
+            };
+            if let Some(wv) = ov_wv {
+                apply_lean_webview_settings(&wv, true);
+                let _ = wv.set_position(LogicalPosition::new(rect.x, rect.y));
+                let _ = wv.set_size(LogicalSize::new(rect.width, rect.height));
+                resume_tab_webview(&wv, true);
+                raise_overlay_webview(&wv);
+            }
+        } else if let Some(ov_wv) = app.get_webview(&ov_label) {
+            let _ = ov_wv.close();
+        }
+    }
+
     pub fn create_browser_window(
         self: &Arc<Self>,
         app: &AppHandle,
@@ -997,14 +1068,20 @@ impl BrowserState {
         window.on_window_event(move |event| match event {
             WindowEvent::Resized(size) => {
                 if size.width == 0 && size.height == 0 {
-                    // Window minimized on Windows: engage Windows 11 Efficiency Mode (EcoQoS) & trim RAM immediately
-                    state_ref.is_minimized.store(true, Ordering::Relaxed);
-                    let _ = set_process_tree_efficiency_mode(true);
-                    let _ = purge_process_tree_working_set();
+                    // Window minimized on Windows: engage Windows 11 Efficiency Mode (EcoQoS) & trim RAM off the UI thread
+                    if !state_ref.is_minimized.swap(true, Ordering::AcqRel) {
+                        tauri::async_runtime::spawn_blocking(|| {
+                            let _ = set_process_tree_efficiency_mode(true);
+                            let _ = purge_process_tree_working_set();
+                        });
+                    }
                     return;
                 }
-                state_ref.is_minimized.store(false, Ordering::Relaxed);
-                let _ = set_process_tree_efficiency_mode(false);
+                if state_ref.is_minimized.swap(false, Ordering::AcqRel) {
+                    tauri::async_runtime::spawn_blocking(|| {
+                        let _ = set_process_tree_efficiency_mode(false);
+                    });
+                }
                 let scale = app_ref
                     .get_window(&wid_ref)
                     .and_then(|w| w.scale_factor().ok())

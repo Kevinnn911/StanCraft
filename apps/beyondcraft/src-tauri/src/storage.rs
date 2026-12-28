@@ -16,6 +16,7 @@ pub struct Bookmark {
     pub parent_id: Option<String>,
     pub title: String,
     pub url: Option<String>,
+    pub favicon_url: Option<String>,
     pub is_folder: bool,
     pub on_toolbar: bool,
     pub created_at: String,
@@ -125,6 +126,7 @@ impl BrowserDb {
                 parent_id TEXT,
                 title TEXT NOT NULL,
                 url TEXT,
+                favicon_url TEXT,
                 is_folder INTEGER NOT NULL DEFAULT 0,
                 on_toolbar INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL
@@ -198,6 +200,9 @@ impl BrowserDb {
         )
         .map_err(sql_err)?;
 
+        // Non-destructive schema migration for existing profiles lacking bookmarks.favicon_url
+        let _ = conn.execute("ALTER TABLE bookmarks ADD COLUMN favicon_url TEXT", []);
+
         let ws_count: i64 = conn
             .query_row("SELECT COUNT(*) FROM workspaces", [], |r| r.get(0))
             .map_err(sql_err)?;
@@ -216,6 +221,7 @@ impl BrowserDb {
         parent_id: Option<&str>,
         title: &str,
         url: Option<&str>,
+        favicon_url: Option<&str>,
         is_folder: bool,
         on_toolbar: bool,
     ) -> CoreResult<Bookmark> {
@@ -224,19 +230,24 @@ impl BrowserDb {
             parent_id: parent_id.map(ToOwned::to_owned),
             title: title.trim().to_string(),
             url: url.map(|u| u.trim().to_string()),
+            favicon_url: favicon_url
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned),
             is_folder,
             on_toolbar,
             created_at: Utc::now().to_rfc3339(),
         };
         let conn = self.conn.lock().expect("db mutex poisoned");
         conn.execute(
-            "INSERT INTO bookmarks (id, parent_id, title, url, is_folder, on_toolbar, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            "INSERT INTO bookmarks (id, parent_id, title, url, favicon_url, is_folder, on_toolbar, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 bm.id,
                 bm.parent_id,
                 bm.title,
                 bm.url,
+                bm.favicon_url,
                 i32::from(bm.is_folder),
                 i32::from(bm.on_toolbar),
                 bm.created_at
@@ -255,8 +266,8 @@ impl BrowserDb {
         {
             let mut stmt = tx
                 .prepare(
-                    "INSERT INTO bookmarks (id, parent_id, title, url, is_folder, on_toolbar, created_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    "INSERT INTO bookmarks (id, parent_id, title, url, favicon_url, is_folder, on_toolbar, created_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                 )
                 .map_err(sql_err)?;
             for bm in items {
@@ -265,6 +276,7 @@ impl BrowserDb {
                     bm.parent_id,
                     bm.title,
                     bm.url,
+                    bm.favicon_url,
                     i32::from(bm.is_folder),
                     i32::from(bm.on_toolbar),
                     bm.created_at
@@ -280,7 +292,7 @@ impl BrowserDb {
         let conn = self.conn.lock().expect("db mutex poisoned");
         let mut stmt = conn
             .prepare(
-                "SELECT id, parent_id, title, url, is_folder, on_toolbar, created_at
+                "SELECT id, parent_id, title, url, favicon_url, is_folder, on_toolbar, created_at
                  FROM bookmarks ORDER BY is_folder DESC, created_at ASC",
             )
             .map_err(sql_err)?;
@@ -291,9 +303,10 @@ impl BrowserDb {
                     parent_id: row.get(1)?,
                     title: row.get(2)?,
                     url: row.get(3)?,
-                    is_folder: row.get::<_, i32>(4)? != 0,
-                    on_toolbar: row.get::<_, i32>(5)? != 0,
-                    created_at: row.get(6)?,
+                    favicon_url: row.get(4)?,
+                    is_folder: row.get::<_, i32>(5)? != 0,
+                    on_toolbar: row.get::<_, i32>(6)? != 0,
+                    created_at: row.get(7)?,
                 })
             })
             .map_err(sql_err)?;
@@ -795,18 +808,27 @@ mod tests {
         let db = BrowserDb::open(&db_path).expect("open");
 
         let folder = db
-            .add_bookmark(None, "Dev", None, true, true)
+            .add_bookmark(None, "Dev", None, None, true, true)
             .expect("folder");
         let bm = db
             .add_bookmark(
                 Some(&folder.id),
                 "Rust Lang",
                 Some("https://www.rust-lang.org"),
+                Some("https://www.rust-lang.org/static/images/favicon-32x32.png"),
                 false,
                 true,
             )
             .expect("bm");
-        assert_eq!(db.list_bookmarks().expect("list").len(), 2);
+        let listed = db.list_bookmarks().expect("list");
+        assert_eq!(listed.len(), 2);
+        assert_eq!(
+            listed
+                .iter()
+                .find(|b| b.id == bm.id)
+                .and_then(|b| b.favicon_url.as_deref()),
+            Some("https://www.rust-lang.org/static/images/favicon-32x32.png")
+        );
 
         let h1 = db
             .record_visit("https://www.rust-lang.org", "Rust")
@@ -894,6 +916,7 @@ mod tests {
                 parent_id: None,
                 title: "Root".to_string(),
                 url: None,
+                favicon_url: None,
                 is_folder: true,
                 on_toolbar: true,
                 created_at: now.clone(),
@@ -903,6 +926,7 @@ mod tests {
                 parent_id: Some("root-f".to_string()),
                 title: "Child".to_string(),
                 url: None,
+                favicon_url: None,
                 is_folder: true,
                 on_toolbar: true,
                 created_at: now.clone(),
@@ -912,6 +936,7 @@ mod tests {
                 parent_id: Some("child-f".to_string()),
                 title: "Deep Link".to_string(),
                 url: Some("https://rust-lang.org".to_string()),
+                favicon_url: None,
                 is_folder: false,
                 on_toolbar: true,
                 created_at: now.clone(),
@@ -921,6 +946,7 @@ mod tests {
                 parent_id: None,
                 title: "Keep Me".to_string(),
                 url: Some("https://example.com".to_string()),
+                favicon_url: None,
                 is_folder: false,
                 on_toolbar: false,
                 created_at: now,

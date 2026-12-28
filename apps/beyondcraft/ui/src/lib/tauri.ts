@@ -100,6 +100,7 @@ export interface BeyondCraftApi {
     parent_id?: string | null;
     title: string;
     url?: string | null;
+    favicon_url?: string | null;
     is_folder: boolean;
     on_toolbar: boolean;
   }) => Promise<Bookmark>;
@@ -229,6 +230,7 @@ export const browserApi: BeyondCraftApi = {
         parent_id: input.parent_id ?? null,
         title: input.title,
         url: input.url ?? null,
+        favicon_url: input.favicon_url ?? null,
         is_folder: input.is_folder,
         on_toolbar: input.on_toolbar,
       },

@@ -12,15 +12,23 @@
     Shield,
   } from "@lucide/svelte";
   import { Card, Kbd } from "@stancraft/ui";
+  import SiteLogo from "../components/SiteLogo.svelte";
   import { extractDomain, formatRam, searchEngineLabel, type BeyondCraftApi } from "../lib/tauri";
   import type { Bookmark, BrowserWindowSnapshot } from "../types/browser";
   import beyondcraftIcon from "../assets/beyondcraft-icon.png";
 
-  const DEFAULT_SHORTCUTS = [
-    { title: "Google", url: "https://www.google.com" },
-    { title: "GitHub", url: "https://github.com" },
-    { title: "YouTube", url: "https://www.youtube.com" },
-    { title: "Rust Docs", url: "https://doc.rust-lang.org" },
+  interface QuickAccessItem {
+    title: string;
+    url: string;
+    faviconUrl: string | null;
+    host: string;
+  }
+
+  const DEFAULT_SHORTCUTS: Array<{ title: string; url: string; faviconUrl: string | null }> = [
+    { title: "Google", url: "https://www.google.com", faviconUrl: null },
+    { title: "GitHub", url: "https://github.com", faviconUrl: null },
+    { title: "YouTube", url: "https://www.youtube.com", faviconUrl: null },
+    { title: "Rust Docs", url: "https://doc.rust-lang.org", faviconUrl: null },
   ];
 
   function formatClock(now: Date): { time: string; date: string } {
@@ -40,6 +48,45 @@
   let query = $state("");
   let clock = $state(formatClock(new Date()));
   let searchEl = $state<HTMLInputElement | null>(null);
+  let glowLayerEl = $state<HTMLDivElement | null>(null);
+  let bloomLayerEl = $state<HTMLDivElement | null>(null);
+
+  let rafPending = false;
+  let lastPointerX = -999;
+  let lastPointerY = -999;
+
+  function handlePointerMove(e: PointerEvent): void {
+    lastPointerX = e.clientX;
+    lastPointerY = e.clientY;
+    if (rafPending) {
+      return;
+    }
+    rafPending = true;
+    window.requestAnimationFrame(() => {
+      rafPending = false;
+      const xPx = `${Math.round(lastPointerX)}px`;
+      const yPx = `${Math.round(lastPointerY)}px`;
+      if (glowLayerEl) {
+        glowLayerEl.style.setProperty("--dot-x", xPx);
+        glowLayerEl.style.setProperty("--dot-y", yPx);
+        glowLayerEl.style.opacity = "1";
+      }
+      if (bloomLayerEl) {
+        bloomLayerEl.style.setProperty("--dot-x", xPx);
+        bloomLayerEl.style.setProperty("--dot-y", yPx);
+        bloomLayerEl.style.opacity = "1";
+      }
+    });
+  }
+
+  function handlePointerLeave(): void {
+    if (glowLayerEl) {
+      glowLayerEl.style.opacity = "0";
+    }
+    if (bloomLayerEl) {
+      bloomLayerEl.style.opacity = "0";
+    }
+  }
 
   $effect(() => {
     window.setTimeout(() => searchEl?.focus(), 0);
@@ -49,17 +96,20 @@
     return () => window.clearInterval(id);
   });
 
-  let speedDial = $derived.by(() => {
+  let speedDial = $derived.by<QuickAccessItem[]>(() => {
     const saved = bookmarks
       .filter((b) => !b.is_folder && b.url)
       .slice(0, 8)
-      .map((b) => ({ title: b.title, url: b.url ?? "" }));
+      .map((b) => ({
+        title: b.title,
+        url: b.url ?? "",
+        faviconUrl: b.favicon_url ?? null,
+      }));
     const raw = saved.length > 0 ? saved : DEFAULT_SHORTCUTS;
-    return raw.map((item) => {
-      const host = extractDomain(item.url);
-      const initial = (item.title || host || "B").trim().charAt(0).toUpperCase();
-      return { ...item, host, initial };
-    });
+    return raw.map((item) => ({
+      ...item,
+      host: extractDomain(item.url),
+    }));
   });
 
   let engineName = $derived(searchEngineLabel(snapshot.default_search_engine));
@@ -73,8 +123,27 @@
   }
 </script>
 
-<div class="sc-dot-grid flex min-h-screen flex-col items-center justify-center bg-sc-bg px-6 py-10 text-sc-fg">
-  <div class="w-full max-w-2xl space-y-7">
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div
+  onpointermove={handlePointerMove}
+  onpointerleave={handlePointerLeave}
+  class="sc-dot-grid relative flex h-screen w-full flex-col overflow-y-auto bg-sc-bg px-6 py-6 text-sc-fg sm:py-8"
+>
+  <!-- GPU-composited cursor-illuminated dot matrix spotlight (zero reflow, zero Svelte re-renders on pointermove) -->
+  <div
+    bind:this={bloomLayerEl}
+    aria-hidden="true"
+    data-testid="dot-grid-bloom"
+    class="sc-dot-grid-bloom pointer-events-none fixed inset-0 z-0 opacity-0"
+  ></div>
+  <div
+    bind:this={glowLayerEl}
+    aria-hidden="true"
+    data-testid="dot-grid-glow"
+    class="sc-dot-grid-glow pointer-events-none fixed inset-0 z-0 opacity-0"
+  ></div>
+
+  <div class="relative z-10 mx-auto my-auto w-full max-w-2xl space-y-6 sm:space-y-7">
     <!-- Header: Brand + Live Clock -->
     <div class="flex items-center justify-between gap-4">
       <div class="flex items-center gap-3.5">
@@ -106,12 +175,14 @@
           navigate(query);
         }
       }}
-      class="flex h-12 items-center gap-2.5 rounded-lg border border-sc-border-strong bg-sc-surface px-4 shadow-md transition-all duration-150 focus-within:border-sc-fg focus-within:ring-2 focus-within:ring-sc-fg/15"
+      class="flex h-12 items-center gap-2.5 rounded-lg border border-sc-border-strong bg-sc-surface/95 px-4 shadow-md transition-all duration-150 focus-within:border-sc-fg focus-within:ring-2 focus-within:ring-sc-fg/15"
     >
       <Search class="h-4 w-4 shrink-0 text-sc-fg-muted" />
       <input
         bind:this={searchEl}
         type="text"
+        spellcheck={false}
+        autocomplete="off"
         bind:value={query}
         placeholder={`Search ${engineName} or enter URL (!yt, !gh, !ddg)`}
         class="w-full bg-transparent text-sm text-sc-fg placeholder:text-sc-fg-muted focus:outline-none"
@@ -123,7 +194,7 @@
 
     <!-- Clean Live Telemetry Strip -->
     <div class="grid grid-cols-3 gap-3 font-mono">
-      <Card class="p-3.5 hover:border-sc-border-strong">
+      <Card class="bg-sc-surface/95 p-3.5 hover:border-sc-border-strong">
         <div class="flex items-center gap-1.5 text-2xs text-sc-fg-muted">
           <Shield class="h-3.5 w-3.5 text-sc-ok" />
           <span>Ads &amp; Trackers Blocked</span>
@@ -133,7 +204,7 @@
         </div>
       </Card>
 
-      <Card class="p-3.5 hover:border-sc-border-strong">
+      <Card class="bg-sc-surface/95 p-3.5 hover:border-sc-border-strong">
         <div class="flex items-center gap-1.5 text-2xs text-sc-fg-muted">
           <Cpu class="h-3.5 w-3.5 text-sc-fg" />
           <span>Live Memory</span>
@@ -143,7 +214,7 @@
         </div>
       </Card>
 
-      <Card class="p-3.5 hover:border-sc-border-strong">
+      <Card class="bg-sc-surface/95 p-3.5 hover:border-sc-border-strong">
         <div class="flex items-center gap-1.5 text-2xs text-sc-fg-muted">
           <Layers class="h-3.5 w-3.5 text-sc-fg" />
           <span>Open Tabs</span>
@@ -152,7 +223,7 @@
       </Card>
     </div>
 
-    <!-- Speed Dial -->
+    <!-- Quick Access Speed Dial with Authentic Site Logos -->
     <div>
       <div class="mb-2 flex items-center justify-between font-mono text-2xs uppercase tracking-wider text-sc-fg-muted">
         <span>Quick Access</span>
@@ -163,10 +234,10 @@
           <button
             type="button"
             onclick={() => navigate(item.url)}
-            class="sc-card-lift group flex items-center gap-2.5 rounded-lg border border-sc-border bg-sc-surface px-3 py-2.5 text-left hover:border-sc-border-strong hover:bg-sc-hover"
+            class="sc-card-lift group flex items-center gap-2.5 rounded-lg border border-sc-border bg-sc-surface/95 px-3 py-2.5 text-left hover:border-sc-border-strong hover:bg-sc-hover"
           >
-            <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-sc-border-strong bg-sc-bg font-mono text-xs font-semibold text-sc-fg">
-              {item.initial}
+            <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-sc-border-strong bg-sc-bg">
+              <SiteLogo url={item.url} title={item.title} faviconUrl={item.faviconUrl} size={18} />
             </span>
             <div class="min-w-0">
               <div class="truncate text-xs font-medium text-sc-fg">{item.title}</div>
