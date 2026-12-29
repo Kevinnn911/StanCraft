@@ -1,6 +1,5 @@
 <!-- File: apps/beyondcraft/ui/src/surfaces/ChromeOverlay.svelte -->
 <script lang="ts">
-  import { fade, fly } from "svelte/transition";
   import {
     ChevronDown,
     ChevronUp,
@@ -13,7 +12,7 @@
     User,
     X,
   } from "@lucide/svelte";
-  import { Badge, Button, Input, Kbd, Toggle, prefersReducedMotion } from "@stancraft/ui";
+  import { Badge, Button, Input, Kbd, Toggle } from "@stancraft/ui";
   import { extractDomain, formatRam, searchEngineLabel, type BeyondCraftApi } from "../lib/tauri";
   import type {
     BrowserWindowSnapshot,
@@ -38,7 +37,6 @@
   let allowlist = $state<string[]>([]);
   let paletteInputEl = $state<HTMLInputElement | null>(null);
   let findInputEl = $state<HTMLInputElement | null>(null);
-  let dur = $derived(prefersReducedMotion() ? 0 : 120);
 
   function closeOverlay(): void {
     void api.setOverlay(snapshot.window_id, "none");
@@ -317,17 +315,15 @@
 {:else if snapshot.overlay !== "none"}
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
   <div
-    in:fade={{ duration: dur }}
     onclick={closeOverlay}
-    class="sc-dot-grid flex h-full w-full items-start justify-center bg-sc-bg p-4 text-sc-fg"
+    class="flex h-full w-full items-start justify-center bg-sc-bg p-4 text-sc-fg"
   >
     <!-- 2. COMMAND PALETTE (Ctrl+K) -->
     {#if snapshot.overlay === "command_palette"}
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
       <div
-        in:fly={{ y: -8, duration: dur }}
         onclick={(e) => e.stopPropagation()}
-        class="mt-8 w-full max-w-xl overflow-hidden rounded-lg border border-sc-border-strong bg-sc-surface shadow-2xl"
+        class="mt-8 w-full max-w-xl overflow-hidden rounded-md border border-sc-border-strong bg-sc-surface"
       >
         <div class="flex items-center gap-2 border-b border-sc-border px-3 py-2.5">
           <Search class="h-4 w-4 text-sc-fg-muted" />
@@ -385,9 +381,8 @@
     {:else if snapshot.overlay === "find"}
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
       <div
-        in:fly={{ y: -6, duration: dur }}
         onclick={(e) => e.stopPropagation()}
-        class="ml-auto flex items-center gap-1.5 rounded-md border border-sc-border-strong bg-sc-surface px-3 py-2 shadow-xl"
+        class="ml-auto flex items-center gap-1.5 rounded-md border border-sc-border-strong bg-sc-surface px-3 py-2"
       >
         <Input
           bind:el={findInputEl}
@@ -426,9 +421,8 @@
     {:else if snapshot.overlay === "shield"}
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
       <div
-        in:fly={{ y: -6, duration: dur }}
         onclick={(e) => e.stopPropagation()}
-        class="ml-auto w-80 space-y-3 rounded-md border border-sc-border-strong bg-sc-surface p-4 shadow-2xl"
+        class="ml-auto w-80 space-y-3 rounded-md border border-sc-border-strong bg-sc-surface p-4"
       >
         <div class="flex items-center justify-between">
           <div class="flex items-center gap-2">
@@ -490,9 +484,8 @@
     {:else if snapshot.overlay === "performance"}
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
       <div
-        in:fly={{ y: -6, duration: dur }}
         onclick={(e) => e.stopPropagation()}
-        class="ml-auto w-80 space-y-3 rounded-lg border border-sc-border-strong bg-sc-surface p-4 shadow-2xl"
+        class="ml-auto w-80 space-y-3 rounded-md border border-sc-border-strong bg-sc-surface p-4"
       >
         <div class="flex items-center justify-between">
           <div class="flex items-center gap-2">
@@ -559,9 +552,8 @@
     {:else if snapshot.overlay === "profiles"}
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
       <div
-        in:fly={{ y: -6, duration: dur }}
         onclick={(e) => e.stopPropagation()}
-        class="ml-auto w-80 space-y-3 rounded-md border border-sc-border-strong bg-sc-surface p-4 shadow-2xl"
+        class="ml-auto w-80 space-y-3 rounded-md border border-sc-border-strong bg-sc-surface p-4"
       >
         <div class="flex items-center justify-between">
           <div class="flex items-center gap-2">
@@ -621,9 +613,8 @@
     {:else if snapshot.overlay === "extensions"}
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
       <div
-        in:fly={{ y: -6, duration: dur }}
         onclick={(e) => e.stopPropagation()}
-        class="ml-auto w-80 space-y-3 rounded-md border border-sc-border-strong bg-sc-surface p-4 shadow-2xl"
+        class="ml-auto w-80 space-y-3 rounded-md border border-sc-border-strong bg-sc-surface p-4"
       >
         <div class="flex items-center justify-between">
           <div class="flex items-center gap-2">

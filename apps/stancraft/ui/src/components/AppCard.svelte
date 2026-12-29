@@ -54,7 +54,7 @@
   );
 </script>
 
-<Card class="sc-card-lift flex flex-col justify-between p-4 hover:border-sc-border-strong">
+<Card class="flex flex-col justify-between p-4 hover:border-sc-border-strong">
   <div>
     <div class="flex items-start justify-between gap-3">
       <div class="flex items-center gap-2.5">

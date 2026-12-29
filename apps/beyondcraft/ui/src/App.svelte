@@ -125,7 +125,7 @@
             history = hist;
             downloads = dls;
           }
-        } else if (route === "chrome-top" || route === "newtab") {
+        } else if (route === "newtab" || (route === "chrome-top" && snap.show_bookmarks_bar)) {
           const bms = await api.listBookmarks();
           if (active) {
             bookmarks = bms;
@@ -194,7 +194,8 @@
         .catch(() => {});
     }
 
-    const shouldPoll = route === "chrome-top" || route === "performance";
+    // Zero polling on ChromeTop / NewTab (0 background IPC wakeups); poll on-demand ONLY inside Task Manager
+    const shouldPoll = route === "performance";
     const interval = shouldPoll
       ? window.setInterval(() => {
           if (document.hidden) {
@@ -208,7 +209,7 @@
               }
             })
             .catch(() => {});
-        }, 10000)
+        }, 3000)
       : null;
 
     return () => {

@@ -1064,7 +1064,7 @@ impl BrowserState {
             .add_child(
                 top_builder,
                 LogicalPosition::new(0.0, 0.0),
-                LogicalSize::new(width, 106.0),
+                LogicalSize::new(width, 78.0),
             )
             .map_err(|e| e.to_string())?;
         apply_lean_webview_settings(&top_wv, true);
@@ -1081,7 +1081,7 @@ impl BrowserState {
                     split_tab_id: None,
                     active_workspace_id: "main".to_string(),
                     layout_mode: LayoutMode::Horizontal,
-                    show_bookmarks_bar: true,
+                    show_bookmarks_bar: false,
                     drawer: SidebarDrawer::None,
                     overlay: OverlayKind::None,
                     omnibox_query: String::new(),
@@ -1454,8 +1454,8 @@ impl BrowserState {
         let tab_wv = window
             .add_child(
                 builder,
-                LogicalPosition::new(0.0, 106.0),
-                LogicalSize::new(1000.0, 680.0),
+                LogicalPosition::new(0.0, 78.0),
+                LogicalSize::new(1000.0, 700.0),
             )
             .map_err(|e| e.to_string())?;
 
@@ -1635,8 +1635,8 @@ impl BrowserState {
         );
         let Ok(tab_wv) = window.add_child(
             builder,
-            LogicalPosition::new(0.0, 106.0),
-            LogicalSize::new(1000.0, 680.0),
+            LogicalPosition::new(0.0, 78.0),
+            LogicalSize::new(1000.0, 700.0),
         ) else {
             return false;
         };

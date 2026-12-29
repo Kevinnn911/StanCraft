@@ -8,6 +8,9 @@ export default defineConfig({
   optimizeDeps: {
     exclude: ["@stancraft/ui"],
   },
+  esbuild: {
+    legalComments: "none",
+  },
   server: {
     port: 1421,
     strictPort: true,
@@ -15,5 +18,8 @@ export default defineConfig({
   build: {
     outDir: "dist",
     emptyOutDir: true,
+    target: "es2022",
+    cssMinify: true,
+    sourcemap: false,
   },
 });

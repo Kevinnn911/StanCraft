@@ -7,7 +7,8 @@ use crate::extensions::{
     ExtensionManifestSummary,
 };
 use crate::hibernation::{
-    enforce_process_tree_ram_cap, purge_process_tree_working_set, BrowserMemorySnapshot,
+    enforce_process_tree_ram_cap, purge_process_tree_working_set,
+    refresh_process_tree_memory_cache, BrowserMemorySnapshot,
 };
 use crate::importer::{
     detect_local_browsers, import_bookmarks_from_file, DetectedBrowserProfile, ImportSummary,
@@ -55,11 +56,12 @@ fn resolve_window_id(state: &BrowserState, window_id: Option<String>) -> Result<
 }
 
 #[tauri::command]
-pub fn get_window_snapshot(
+pub async fn get_window_snapshot(
     state: State<'_, Arc<BrowserState>>,
     window_id: Option<String>,
 ) -> Result<BrowserWindowSnapshot, String> {
     let wid = resolve_window_id(&state, window_id)?;
+    let _ = tokio::task::spawn_blocking(refresh_process_tree_memory_cache).await;
     state
         .build_window_snapshot(&wid)
         .ok_or_else(|| format!("Window snapshot unavailable for {wid}"))

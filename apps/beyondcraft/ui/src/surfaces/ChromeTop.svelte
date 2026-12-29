@@ -4,14 +4,9 @@
   import {
     ArrowLeft,
     ArrowRight,
-    BookOpen,
-    Columns2,
-    Cpu,
     Globe,
     Lock,
-    Maximize2,
     Minus,
-    PanelLeft,
     Pin,
     Plus,
     Puzzle,
@@ -22,20 +17,17 @@
     ShieldOff,
     Square,
     Star,
-    User,
     Volume2,
     VolumeX,
     X,
   } from "@lucide/svelte";
   import SiteLogo from "../components/SiteLogo.svelte";
-  import { extractDomain, formatRam, searchEngineLabel, type BeyondCraftApi } from "../lib/tauri";
+  import { extractDomain, searchEngineLabel, type BeyondCraftApi } from "../lib/tauri";
   import type {
     Bookmark,
     BrowserWindowSnapshot,
-    LayoutMode,
     OmniboxSuggestion,
   } from "../types/browser";
-  import beyondcraftIcon from "../assets/beyondcraft-icon.png";
 
   export interface Props {
     snapshot: BrowserWindowSnapshot;
@@ -59,7 +51,9 @@
       })),
   );
   let toolbarBookmarks = $derived(
-    bookmarks.filter((b) => !b.is_folder && b.on_toolbar && b.url).slice(0, 12),
+    snapshot.show_bookmarks_bar
+      ? bookmarks.filter((b) => !b.is_folder && b.on_toolbar && b.url).slice(0, 12)
+      : [],
   );
 
   let omniboxText = $state("");
@@ -83,7 +77,6 @@
   } {
     const rect = omniboxBoxEl?.getBoundingClientRect();
     const visibleItems = Math.min(itemsCount, 6);
-    // Exact fit: 42px primary search row + 44px per suggestion + 10px border/padding
     const height = 42 + visibleItems * 44 + 10;
     if (rect && rect.width > 80) {
       return {
@@ -133,7 +126,6 @@
     }
   }
 
-  // Sync URL into omnibox ONLY when active tab identity or URL genuinely changes and user is not editing
   $effect(() => {
     const tabId = activeTab?.id ?? "";
     const url = activeTab?.url ?? "";
@@ -144,7 +136,6 @@
     }
   });
 
-  // Debounced suggestions fetch (zero focus theft, zero keystroke spam)
   $effect(() => {
     const winId = snapshot.window_id;
     const isOpen = dropdownOpen;
@@ -156,7 +147,7 @@
       return;
     }
     const gen = ++suggestReqGen;
-    const delayMs = trimmed.length < 2 ? 0 : 150;
+    const delayMs = trimmed.length < 2 ? 0 : 120;
     const timer = window.setTimeout(() => {
       void api
         .getOmniboxSuggestions(winId, trimmed)
@@ -205,7 +196,6 @@
     };
   });
 
-  // Close popup state if Rust transitions away from "omnibox" (e.g., tab switch or Cmd+K)
   $effect(() => {
     const ov = snapshot.overlay;
     if (prevSnapshotOverlay === "omnibox" && ov !== "omnibox" && untrack(() => dropdownOpen)) {
@@ -222,20 +212,6 @@
   );
   let isHttps = $derived(Boolean(activeTab?.url.startsWith("https://")));
   let engineName = $derived(searchEngineLabel(snapshot.default_search_engine));
-  let nextLayoutMode = $derived<LayoutMode>(
-    snapshot.layout_mode === "horizontal"
-      ? "vertical"
-      : snapshot.layout_mode === "vertical"
-        ? "zen"
-        : "horizontal",
-  );
-  let layoutTooltip = $derived(
-    snapshot.layout_mode === "horizontal"
-      ? "Switch to Vertical Sidebar Tabs"
-      : snapshot.layout_mode === "vertical"
-        ? "Switch to Zen Compact Mode"
-        : "Switch to Classic Horizontal Tabs",
-  );
 
   function closeOmniboxPopup(restoreUrl: boolean): void {
     if (blurTimer !== null) {
@@ -312,7 +288,7 @@
       type="button"
       aria-label="Minimize window"
       onclick={() => void api.windowMinimize(snapshot.window_id)}
-      class="flex h-7 w-8 items-center justify-center rounded text-sc-fg-secondary transition-colors hover:bg-sc-hover hover:text-sc-fg"
+      class="flex h-7 w-8 items-center justify-center rounded text-sc-fg-secondary hover:bg-sc-hover hover:text-sc-fg"
     >
       <Minus class="h-3.5 w-3.5" />
     </button>
@@ -320,7 +296,7 @@
       type="button"
       aria-label="Maximize window"
       onclick={() => void api.windowToggleMaximize(snapshot.window_id)}
-      class="flex h-7 w-8 items-center justify-center rounded text-sc-fg-secondary transition-colors hover:bg-sc-hover hover:text-sc-fg"
+      class="flex h-7 w-8 items-center justify-center rounded text-sc-fg-secondary hover:bg-sc-hover hover:text-sc-fg"
     >
       <Square class="h-3 w-3" />
     </button>
@@ -328,7 +304,7 @@
       type="button"
       aria-label="Close window"
       onclick={() => void api.windowClose(snapshot.window_id)}
-      class="flex h-7 w-8 items-center justify-center rounded text-sc-fg-secondary transition-colors hover:bg-sc-hover hover:text-sc-err"
+      class="flex h-7 w-8 items-center justify-center rounded text-sc-fg-secondary hover:bg-sc-hover hover:text-sc-err"
     >
       <X class="h-3.5 w-3.5" />
     </button>
@@ -336,7 +312,7 @@
 {/snippet}
 
 <div class="flex h-full flex-col justify-start border-b border-sc-border bg-sc-bg text-sc-fg select-none">
-  <!-- Row 1: Horizontal Tab Strip (Classic Chrome Default) -->
+  <!-- Row 1: Flat Zero-Animation Horizontal Tab Strip -->
   {#if snapshot.layout_mode === "horizontal"}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
@@ -347,18 +323,11 @@
       }}
       class="flex h-9 shrink-0 items-center gap-1 border-b border-sc-border bg-sc-bg px-2"
     >
-      <div class="mr-1 flex shrink-0 items-center gap-1.5">
-        <img
-          src={beyondcraftIcon}
-          alt="BeyondCraft"
-          class="h-5 w-5 shrink-0 rounded object-contain"
-        />
-        {#if snapshot.is_incognito}
-          <span class="rounded border border-sc-border-strong bg-sc-surface px-1.5 py-0.5 font-mono text-2xs text-sc-fg">
-            INCOGNITO
-          </span>
-        {/if}
-      </div>
+      {#if snapshot.is_incognito}
+        <span class="mr-1 shrink-0 rounded border border-sc-border-strong bg-sc-surface px-1.5 py-0.5 font-mono text-2xs text-sc-fg">
+          INCOGNITO
+        </span>
+      {/if}
 
       <div class="sc-no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
         {#each workspaceTabViews as { tab, isActive, isSplit, showFavicon } (tab.id)}
@@ -371,19 +340,16 @@
                 void api.closeTab(snapshot.window_id, tab.id);
               }
             }}
-            class={`group relative flex h-7 max-w-[215px] shrink-0 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-xs transition-all duration-150 ${
+            class={`relative flex h-7 max-w-[215px] shrink-0 cursor-pointer items-center gap-1.5 rounded border px-2 text-xs ${
               tab.is_pinned ? "w-9 justify-center px-0" : "min-w-[112px]"
             } ${
               isActive
-                ? "sc-tab-active border-sc-border-strong bg-sc-surface font-medium text-sc-fg"
+                ? "border-sc-border-strong bg-sc-surface font-medium text-sc-fg"
                 : isSplit
-                  ? "border-sc-border-strong/60 bg-sc-hover text-sc-fg"
-                  : "border-transparent bg-transparent text-sc-fg-secondary hover:bg-sc-hover/80 hover:text-sc-fg"
+                  ? "border-sc-border bg-sc-hover text-sc-fg"
+                  : "border-transparent bg-transparent text-sc-fg-secondary hover:bg-sc-hover hover:text-sc-fg"
             }`}
           >
-            {#if isActive}
-              <span class="pointer-events-none absolute inset-x-2 top-0 h-[1.5px] rounded-full bg-sc-fg/90"></span>
-            {/if}
             {#if tab.is_pinned}
               <Pin class="h-3 w-3 shrink-0" />
             {:else if showFavicon && tab.favicon_url}
@@ -391,15 +357,16 @@
                 src={tab.favicon_url}
                 alt=""
                 loading="lazy"
+                decoding="async"
                 onerror={() => {
                   if (tab.favicon_url) {
                     failedFavicons = { ...failedFavicons, [tab.favicon_url]: true };
                   }
                 }}
-                class={`h-3.5 w-3.5 shrink-0 rounded-sm object-contain ${tab.is_loading ? "opacity-60" : ""}`}
+                class="h-3.5 w-3.5 shrink-0 rounded-sm object-contain"
               />
             {:else}
-              <Globe class={`h-3 w-3 shrink-0 ${tab.is_loading ? "animate-pulse" : ""}`} />
+              <Globe class="h-3 w-3 shrink-0" />
             {/if}
             {#if !tab.is_pinned}
               <span class="min-w-0 flex-1 truncate">{tab.title || "New Tab"}</span>
@@ -429,7 +396,7 @@
                   e.stopPropagation();
                   void api.closeTab(snapshot.window_id, tab.id);
                 }}
-                class="rounded p-0.5 text-sc-fg-muted transition-colors hover:bg-sc-active hover:text-sc-fg"
+                class="rounded p-0.5 text-sc-fg-muted hover:bg-sc-active hover:text-sc-fg"
               >
                 <X class="h-3 w-3" />
               </button>
@@ -441,7 +408,7 @@
           type="button"
           title="New Tab (Ctrl+T)"
           onclick={() => void api.openTab({ windowId: snapshot.window_id })}
-          class="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-sc-fg-secondary transition-colors hover:bg-sc-hover hover:text-sc-fg"
+          class="flex h-7 w-7 shrink-0 items-center justify-center rounded text-sc-fg-secondary hover:bg-sc-hover hover:text-sc-fg"
         >
           <Plus class="h-3.5 w-3.5" />
         </button>
@@ -451,7 +418,7 @@
     </div>
   {/if}
 
-  <!-- Row 2: Navigation Bar + Smart Omnibox + Controls -->
+  <!-- Row 2: Minimal Production Navigation Bar + Omnibox -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
     onmousedown={(e) => {
@@ -462,29 +429,15 @@
     class="relative flex h-10 shrink-0 items-center gap-1.5 bg-sc-surface px-2"
   >
     {#if activeTab?.is_loading}
-      <div class="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] overflow-hidden bg-sc-border/40">
-        <div class="sc-loading-bar h-full w-1/3 bg-sc-fg/85"></div>
-      </div>
+      <div class="pointer-events-none absolute inset-x-0 bottom-0 h-[1.5px] bg-sc-fg/60"></div>
     {/if}
     <div class="flex shrink-0 items-center gap-0.5">
-      <button
-        type="button"
-        title={layoutTooltip}
-        onclick={() => void api.setLayoutMode(snapshot.window_id, nextLayoutMode)}
-        class="flex h-7 w-7 items-center justify-center rounded text-sc-fg-secondary transition-colors hover:bg-sc-hover hover:text-sc-fg"
-      >
-        {#if snapshot.layout_mode === "zen"}
-          <Maximize2 class="h-3.5 w-3.5" />
-        {:else}
-          <PanelLeft class="h-3.5 w-3.5" />
-        {/if}
-      </button>
       <button
         type="button"
         title="Back (Alt+Left)"
         disabled={!activeTab?.can_go_back}
         onclick={() => activeTab && void api.tabGoBack(activeTab.id)}
-        class="flex h-7 w-7 items-center justify-center rounded text-sc-fg-secondary transition-colors hover:bg-sc-hover hover:text-sc-fg disabled:opacity-30"
+        class="flex h-7 w-7 items-center justify-center rounded text-sc-fg-secondary hover:bg-sc-hover hover:text-sc-fg disabled:opacity-30"
       >
         <ArrowLeft class="h-3.5 w-3.5" />
       </button>
@@ -493,7 +446,7 @@
         title="Forward (Alt+Right)"
         disabled={!activeTab?.can_go_forward}
         onclick={() => activeTab && void api.tabGoForward(activeTab.id)}
-        class="flex h-7 w-7 items-center justify-center rounded text-sc-fg-secondary transition-colors hover:bg-sc-hover hover:text-sc-fg disabled:opacity-30"
+        class="flex h-7 w-7 items-center justify-center rounded text-sc-fg-secondary hover:bg-sc-hover hover:text-sc-fg disabled:opacity-30"
       >
         <ArrowRight class="h-3.5 w-3.5" />
       </button>
@@ -501,16 +454,16 @@
         type="button"
         title="Reload (Ctrl+R)"
         onclick={() => activeTab && void api.tabReload(activeTab.id)}
-        class="flex h-7 w-7 items-center justify-center rounded text-sc-fg-secondary transition-colors hover:bg-sc-hover hover:text-sc-fg"
+        class="flex h-7 w-7 items-center justify-center rounded text-sc-fg-secondary hover:bg-sc-hover hover:text-sc-fg"
       >
-        <RotateCw class={`h-3.5 w-3.5 ${activeTab?.is_loading ? "animate-spin" : ""}`} />
+        <RotateCw class="h-3.5 w-3.5" />
       </button>
     </div>
 
     <form onsubmit={handleNavigateSubmit} class="relative flex min-w-0 flex-1 items-center">
       <div
         bind:this={omniboxBoxEl}
-        class="flex h-7 w-full items-center gap-1.5 rounded-md border border-sc-border bg-sc-bg px-2.5 transition-all duration-150 focus-within:border-sc-border-strong focus-within:ring-2 focus-within:ring-sc-fg/15"
+        class="flex h-7 w-full items-center gap-1.5 rounded border border-sc-border bg-sc-bg px-2.5 focus-within:border-sc-border-strong"
       >
         {#if isHttps && !editing}
           <Lock class="h-3 w-3 shrink-0 text-sc-ok" />
@@ -535,7 +488,6 @@
           }}
           onblur={() => {
             if (dropdownOpen || snapshot.overlay === "omnibox") {
-              // Brief delay allows clicks inside the floating popup webview to fire before blur closes it
               blurTimer = window.setTimeout(() => {
                 blurTimer = null;
                 closeOmniboxPopup(true);
@@ -582,13 +534,14 @@
           type="button"
           title={isBookmarked ? "Remove bookmark" : "Bookmark this page (Ctrl+D)"}
           onclick={handleToggleBookmark}
-          class="rounded p-0.5 text-sc-fg-muted transition-colors hover:text-sc-fg"
+          class="rounded p-0.5 text-sc-fg-muted hover:text-sc-fg"
         >
           <Star class={`h-3.5 w-3.5 ${isBookmarked ? "fill-current text-sc-fg" : ""}`} />
         </button>
       </div>
     </form>
 
+    <!-- Lean Essential Controls: Shield + Extensions + Settings -->
     <div class="flex shrink-0 items-center gap-1">
       <button
         type="button"
@@ -598,7 +551,7 @@
             snapshot.window_id,
             snapshot.overlay === "shield" ? "none" : "shield",
           )}
-        class="flex h-7 items-center gap-1 rounded border border-sc-border bg-sc-bg px-2 font-mono text-2xs text-sc-fg-secondary transition-colors hover:border-sc-border-strong hover:text-sc-fg"
+        class="flex h-7 items-center gap-1 rounded border border-sc-border bg-sc-bg px-2 font-mono text-2xs text-sc-fg-secondary hover:border-sc-border-strong hover:text-sc-fg"
       >
         {#if snapshot.shield.enabled}
           <Shield class="h-3 w-3 text-sc-ok" />
@@ -610,74 +563,15 @@
 
       <button
         type="button"
-        title="MV3 Extensions & Userscripts"
+        title="Extensions & Userscripts (beyondcraft://extensions)"
         onclick={() =>
-          void api.setOverlay(
-            snapshot.window_id,
-            snapshot.overlay === "extensions" ? "none" : "extensions",
-          )}
-        class="flex h-7 w-7 items-center justify-center rounded text-sc-fg-secondary transition-colors hover:bg-sc-hover hover:text-sc-fg"
+          void api.openTab({
+            windowId: snapshot.window_id,
+            url: "beyondcraft://extensions",
+          })}
+        class="flex h-7 w-7 items-center justify-center rounded text-sc-fg-secondary hover:bg-sc-hover hover:text-sc-fg"
       >
         <Puzzle class="h-3.5 w-3.5" />
-      </button>
-
-      <button
-        type="button"
-        title="Toggle Split View"
-        onclick={() => void api.toggleSplitView(snapshot.window_id)}
-        class={`flex h-7 w-7 items-center justify-center rounded transition-colors ${
-          snapshot.split_tab_id
-            ? "bg-sc-active text-sc-fg"
-            : "text-sc-fg-secondary hover:bg-sc-hover hover:text-sc-fg"
-        }`}
-      >
-        <Columns2 class="h-3.5 w-3.5" />
-      </button>
-
-      <button
-        type="button"
-        title="Toggle Library Drawer (Bookmarks / History / Downloads)"
-        onclick={() =>
-          void api.setSidebarDrawer(
-            snapshot.window_id,
-            snapshot.drawer === "none" ? "bookmarks" : "none",
-          )}
-        class={`flex h-7 w-7 items-center justify-center rounded transition-colors ${
-          snapshot.drawer !== "none"
-            ? "bg-sc-active text-sc-fg"
-            : "text-sc-fg-secondary hover:bg-sc-hover hover:text-sc-fg"
-        }`}
-      >
-        <BookOpen class="h-3.5 w-3.5" />
-      </button>
-
-      <button
-        type="button"
-        title="Task Manager & Live Memory"
-        onclick={() =>
-          void api.setOverlay(
-            snapshot.window_id,
-            snapshot.overlay === "performance" ? "none" : "performance",
-          )}
-        class="flex h-7 items-center gap-1.5 rounded-md border border-sc-border bg-sc-bg px-2 font-mono text-2xs text-sc-fg-secondary transition-colors hover:border-sc-border-strong hover:text-sc-fg"
-      >
-        <span class="h-1.5 w-1.5 shrink-0 rounded-full bg-sc-ok"></span>
-        <Cpu class="h-3 w-3 shrink-0" />
-        <span>{formatRam(snapshot.memory.total_memory_bytes)}</span>
-      </button>
-
-      <button
-        type="button"
-        title="Profiles & Incognito"
-        onclick={() =>
-          void api.setOverlay(
-            snapshot.window_id,
-            snapshot.overlay === "profiles" ? "none" : "profiles",
-          )}
-        class="flex h-7 items-center gap-1 rounded px-2 text-2xs text-sc-fg-secondary transition-colors hover:bg-sc-hover hover:text-sc-fg"
-      >
-        <User class="h-3.5 w-3.5" />
-        <span class="hidden font-mono sm:inline">{snapshot.profile_slug}</span>
       </button>
 
       <button
@@ -688,7 +582,7 @@
             windowId: snapshot.window_id,
             url: "beyondcraft://settings",
           })}
-        class="flex h-7 w-7 items-center justify-center rounded text-sc-fg-secondary transition-colors hover:bg-sc-hover hover:text-sc-fg"
+        class="flex h-7 w-7 items-center justify-center rounded text-sc-fg-secondary hover:bg-sc-hover hover:text-sc-fg"
       >
         <Settings class="h-3.5 w-3.5" />
       </button>
@@ -699,7 +593,7 @@
     {/if}
   </div>
 
-  <!-- Row 3: Bookmarks Bar -->
+  <!-- Row 3: Optional Bookmarks Bar (disabled by default for zero boot overhead) -->
   {#if snapshot.show_bookmarks_bar && snapshot.layout_mode !== "zen"}
     <div class="flex h-7 shrink-0 items-center justify-between border-t border-sc-border bg-sc-bg px-2.5 text-2xs">
       <div class="sc-no-scrollbar flex min-w-0 items-center gap-1 overflow-x-auto">
@@ -737,7 +631,7 @@
                   tabId: activeTab?.id,
                   input: bm.url,
                 })}
-              class="inline-flex max-w-[155px] shrink-0 items-center gap-1.5 rounded px-2 py-0.5 text-sc-fg-secondary transition-colors hover:bg-sc-hover hover:text-sc-fg"
+              class="inline-flex max-w-[155px] shrink-0 items-center gap-1.5 rounded px-2 py-0.5 text-sc-fg-secondary hover:bg-sc-hover hover:text-sc-fg"
             >
               {#if bm.url}
                 <SiteLogo url={bm.url} title={bm.title} faviconUrl={bm.favicon_url ?? null} size={13} />
@@ -755,7 +649,7 @@
               windowId: snapshot.window_id,
               url: "beyondcraft://bookmarks",
             })}
-          class="rounded px-1.5 py-0.5 transition-colors hover:bg-sc-hover hover:text-sc-fg"
+          class="rounded px-1.5 py-0.5 hover:bg-sc-hover hover:text-sc-fg"
         >
           Bookmarks
         </button>
@@ -766,31 +660,9 @@
               windowId: snapshot.window_id,
               url: "beyondcraft://history",
             })}
-          class="rounded px-1.5 py-0.5 transition-colors hover:bg-sc-hover hover:text-sc-fg"
+          class="rounded px-1.5 py-0.5 hover:bg-sc-hover hover:text-sc-fg"
         >
           History
-        </button>
-        <button
-          type="button"
-          onclick={() =>
-            void api.openTab({
-              windowId: snapshot.window_id,
-              url: "beyondcraft://downloads",
-            })}
-          class="rounded px-1.5 py-0.5 transition-colors hover:bg-sc-hover hover:text-sc-fg"
-        >
-          Downloads
-        </button>
-        <button
-          type="button"
-          onclick={() =>
-            void api.openTab({
-              windowId: snapshot.window_id,
-              url: "beyondcraft://extensions",
-            })}
-          class="rounded px-1.5 py-0.5 transition-colors hover:bg-sc-hover hover:text-sc-fg"
-        >
-          Extensions
         </button>
       </div>
     </div>

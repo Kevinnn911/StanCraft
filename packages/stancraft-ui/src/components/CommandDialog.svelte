@@ -1,9 +1,7 @@
 <!-- File: packages/stancraft-ui/src/components/CommandDialog.svelte -->
 <script lang="ts">
-  import { fade, fly } from "svelte/transition";
   import { Search } from "@lucide/svelte";
   import Kbd from "./Kbd.svelte";
-  import { prefersReducedMotion } from "../theme.svelte";
   import type { CommandItem } from "../types";
 
   export interface Props {
@@ -23,7 +21,6 @@
   let query = $state("");
   let activeIndex = $state(0);
   let inputEl = $state<HTMLInputElement | null>(null);
-  let dur = $derived(prefersReducedMotion() ? 0 : 120);
 
   let filtered = $derived.by(() => {
     const q = query.trim().toLowerCase();
@@ -83,7 +80,6 @@
 {#if open}
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
   <div
-    transition:fade={{ duration: dur }}
     class="fixed inset-0 z-50 flex items-start justify-center bg-black/65 p-4 pt-20"
     role="dialog"
     aria-modal="true"
@@ -100,8 +96,7 @@
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
     <div
       role="document"
-      transition:fly={{ y: -8, duration: dur }}
-      class="w-full max-w-xl overflow-hidden rounded-md border border-sc-border-strong bg-sc-surface shadow-2xl"
+      class="w-full max-w-xl overflow-hidden rounded-md border border-sc-border-strong bg-sc-surface"
       onclick={(e) => e.stopPropagation()}
     >
       <div class="flex items-center gap-2 border-b border-sc-border px-3 py-2.5">

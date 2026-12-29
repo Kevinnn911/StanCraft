@@ -1,9 +1,7 @@
 <!-- File: packages/stancraft-ui/src/components/Modal.svelte -->
 <script lang="ts">
   import type { Snippet } from "svelte";
-  import { fade, fly } from "svelte/transition";
   import { X } from "@lucide/svelte";
-  import { prefersReducedMotion } from "../theme.svelte";
 
   export interface Props {
     open: boolean;
@@ -14,7 +12,6 @@
   }
 
   let { open, title, subtitle, onclose, children }: Props = $props();
-  let dur = $derived(prefersReducedMotion() ? 0 : 120);
 
   $effect(() => {
     if (!open) {
@@ -33,7 +30,6 @@
 {#if open}
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
   <div
-    transition:fade={{ duration: dur }}
     class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
     role="dialog"
     aria-modal="true"
@@ -50,8 +46,7 @@
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
     <div
       role="document"
-      transition:fly={{ y: 8, duration: dur }}
-      class="w-full max-w-lg rounded-md border border-sc-border-strong bg-sc-surface shadow-2xl"
+      class="w-full max-w-lg rounded-md border border-sc-border-strong bg-sc-surface"
       onclick={(e) => e.stopPropagation()}
     >
       <div class="flex items-start justify-between border-b border-sc-border px-4 py-3">

@@ -1,6 +1,5 @@
 <!-- File: apps/beyondcraft/ui/src/surfaces/ChromeSidebar.svelte -->
 <script lang="ts">
-  import { fly } from "svelte/transition";
   import {
     Bookmark as BookmarkIcon,
     Clock,
@@ -12,7 +11,7 @@
     Plus,
     X,
   } from "@lucide/svelte";
-  import { Button, Input, prefersReducedMotion } from "@stancraft/ui";
+  import { Button, Input } from "@stancraft/ui";
   import { formatRam, type BeyondCraftApi } from "../lib/tauri";
   import type {
     Bookmark,
@@ -33,7 +32,6 @@
 
   let newWsName = $state("");
   let creatingWs = $state(false);
-  let dur = $derived(prefersReducedMotion() ? 0 : 120);
 
   let workspaceTabs = $derived(
     snapshot.tabs.filter((t) => t.workspace_id === snapshot.active_workspace_id),
@@ -50,7 +48,6 @@
 
 {#if snapshot.drawer !== "none"}
   <div
-    in:fly={{ x: -10, duration: dur }}
     class="flex h-full flex-col border-r border-sc-border bg-sc-surface text-sc-fg"
   >
     <div class="flex h-9 items-center justify-between border-b border-sc-border px-2">
@@ -190,9 +187,9 @@
                 type="button"
                 title={tab.title}
                 onclick={() => void api.activateTab(snapshot.window_id, tab.id)}
-                class={`flex h-8 items-center justify-center rounded border text-xs transition-colors ${
+                class={`flex h-8 items-center justify-center rounded border text-xs ${
                   tab.id === snapshot.active_tab_id
-                    ? "sc-tab-active border-sc-border-strong bg-sc-active text-sc-fg"
+                    ? "border-sc-border-strong bg-sc-active text-sc-fg"
                     : "border-sc-border bg-sc-surface text-sc-fg-secondary hover:bg-sc-hover"
                 }`}
               >
@@ -223,9 +220,9 @@
           <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
           <div
             onclick={() => void api.activateTab(snapshot.window_id, tab.id)}
-            class={`group flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1.5 text-xs transition-all duration-150 ${
+            class={`group flex cursor-pointer items-center gap-1.5 rounded px-2 py-1.5 text-xs ${
               tab.id === snapshot.active_tab_id
-                ? "sc-tab-active bg-sc-active font-medium text-sc-fg"
+                ? "bg-sc-active font-medium text-sc-fg"
                 : "text-sc-fg-secondary hover:bg-sc-hover hover:text-sc-fg"
             }`}
           >

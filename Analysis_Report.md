@@ -279,3 +279,32 @@ Log implementasi resmi proyek **StanCraft Suite Launcher** dan **BeyondCraft Bro
   - **Live DoH Sync Proof:** `webview2\EBWebView\Local State` -> `{"mode":"secure","templates":"https://cloudflare-dns.com/dns-query"}`.
   - **Clean Non-CDP RAM (`dist\beyondcraft.exe`):** `Idle NewTab` **62.4 MB** (-16.9% vs v2.4; `RustHost 0.5 MB`), `1 Tab Google` **115.3 MB** (-14.3% vs v2.4; `Commit 295.0 MB`, 2-renderer UI isolation, zero lag).
   - **Integritas:** `C:\CraftbyAlbert\Craft Anything\craft-anything.exe` tetap 100% utuh (`C722BB93E201354A88AE8486DDF26321FDD451E5F20F6D3C462C219035297DB3`).
+
+
+## [DONE] BeyondCraft v3.0 — Production Ultra-Lean (Eliminasi UI/UX Berat, Idle-Friendly Rust Hygiene & Head-to-Head Benchmark)
+
+- **Status:** `[DONE]` — Terverifikasi penuh (**80/80 automated tests**: 61 Rust + 19 Vitest Svelte 5, `cargo clippy --workspace --all-targets -- -D warnings` 0 peringatan, `svelte-check` 0 error & 0 warning di 3 workspace, `eslint --max-warnings 0` 0 peringatan, `dist\beyondcraft.exe` 11.33 MB SHA-256 `f00e309d7fffa3678a81f25d92642aa93c9323b4fbf33fbcbe3ba21cbc0b686c`, `dist\stancraft.exe` 6.28 MB SHA-256 `635572e74c3c9d2a6df9b29077929b8f033a4f56653add5a55b2baf695fe643d`, serta benchmark head-to-head penuh v2.5 vs v3.0 vs Google Chrome 159 dan verifikasi visual CDP lulus 100%)
+- **Feature:**
+  1. **Eliminasi Lapisan GPU, Animasi & Bloat UI/UX (`theme.css`, `Modal.svelte`, `CommandDialog.svelte`, `AppCard.svelte`, `NewTabPage.svelte`, `ChromeTop.svelte`, `ChromeOverlay.svelte`, `ChromeSidebar.svelte`, `vite.config.ts`):**
+     - Menghapus total 3 lapisan dot-grid (`sc-dot-grid`, `sc-dot-grid-glow`, `sc-dot-grid-bloom`) beserta loop `pointermove` `requestAnimationFrame`, jam live (`setInterval`), 3 kartu telemetri New Tab, dan aset PNG 40 KB dari `NewTabPage` maupun `ChromeTop`; permukaan New Tab kini 100% solid flat (`#09090B`/`#FFFFFF`) dengan autofocus search bar, Quick Access berlogo vektor SVG asli (`SiteLogo`), dan 6 tautan teks ringkas.
+     - Menghapus seluruh `svelte/transition` (`fade`/`fly`), `.sc-loading-bar` (`will-change: transform` infinite animation), `animate-spin`/`animate-pulse`, `.sc-tab-active`, `.sc-card-lift`, dan bayangan blur berat (`shadow-2xl`/`shadow-xl`) di seluruh surface chrome & overlay agar transisi 0 ms tanpa GPU compositing layer ekstra.
+     - Menyederhanakan toolbar utama `ChromeTop` ke tata letak produksi minimalis (**Tab Strip + Back / Forward / Reload + Smart Omnibox + Star + Shield + Extensions langsung ke tab + Settings**), menghapus tombol sekunder (switcher layout, Split View, Library Drawer, RAM HUD pill, Profiles pill), dan menonaktifkan Bookmarks Bar secara default (`show_bookmarks_bar = false`, tetap dapat diaktifkan di Settings).
+     - Mengaktifkan minifikasi produksi penuh pada `vite.config.ts` (`esbuild.legalComments = "none"`, `target: "es2022"`, `cssMinify: true`, `sourcemap: false`).
+  2. **Zero Idle Polling & Idle-Friendly Rust Hygiene (`App.svelte`, `lib.rs`, `state.rs`, `commands.rs`):**
+     - Menghapus timer polling 10 detik dari `ChromeTop` (polling hanya berjalan 3 detik saat pengguna membuka `beyondcraft://performance` Task Manager dan otomatis berhenti saat tab tidak terlihat), serta melewatkan IPC `listBookmarks()` saat boot jika Bookmarks Bar tidak aktif.
+     - Mengubah background hygiene loop Rust dari tick 2 detik + scan proses 4 detik menjadi tick hemat CPU **15 detik** tanpa scan proses berkala saat idle (~87% lebih sedikit wakeups); telemetri memori kini disegarkan secara *on-demand* via `tokio::task::spawn_blocking` ketika Task Manager meminta snapshot.
+     - Menyetel tinggi awal `top_wv` ke `78.0` px (`TOP_BAR_HORIZONTAL_NO_BM`) agar startup bebas resize flash.
+- **Technical Implementation & Benchmark Results (Head-to-Head Windows 11, Profil Bersih Non-CDP):**
+  - **Ukuran Aset Frontend (`apps/beyondcraft/ui/dist/assets`):** `262.15 KB` (v2.5) -> **`197.54 KB`** (v3.0, **-24.6%** / `-64.61 KB`; chunk `NewTabPage` **-54.4%** dari `8.33 KB` ke `3.80 KB`, `ChromeTop` **-20.6%** ke `18.57 KB`, `index.css` **-20.1%** ke `17.02 KB`, PNG 40 KB + icon chunk 13.45 KB terhapus 100%).
+  - **Cold Startup Time (rata-rata 3x run):** `153.0 ms` (v2.5) -> **`83.2 ms`** (v3.0, min `71.3 ms`, **-45.6% lebih cepat vs v2.5** dan **5.30x lebih cepat vs Chrome 159** `441.3 ms`).
+  - **Idle NewTab RAM & 15s Idle CPU:**
+    - `WorkingSetPrivate`: `65.5 MB` (v2.5) -> **`58.2 MB`** (v3.0, **-11.1% vs v2.5**, **4.20x lebih ringan vs Chrome 159** `244.4 MB`).
+    - `GPU Process RAM` saat Idle: `40.8 MB` (v2.5) -> **`26.9 MB`** (v3.0, **-34.1%**).
+    - `Commit RAM` saat Idle: `249.7 MB` (v2.5) -> **`188.8 MB`** (v3.0, **-24.4%**, **-51.9% vs Chrome 159** `392.8 MB`).
+    - `15s Idle CPU`: `0.391 s` / `2.60%` 1-core (v2.5) -> **`0.297 s`** / `1.98%` 1-core / `0.124%` sys (v3.0, **-24.0% vs v2.5** dan **10.7x lebih rendah vs Chrome 159** `3.188 s` / `21.23%` 1-core).
+  - **1 Tab `google.com`:** `119.9 MB` (v2.5) -> **`101.1 MB`** (v3.0, **-15.7% vs v2.5**, **2.33x lebih ringan vs Chrome 159** `235.3 MB`).
+  - **5 Live Tabs Campuran (`google.com`, `github.com`, `wikipedia.org`, `news.ycombinator.com`, `example.com`):** Peak `@12s` turun dari `259.0 MB` (v2.5) ke **`202.7 MB`** (v3.0, **-21.7%**); `@18s` **`178.5 MB`** (Commit **`366.8 MB`**, turun **-19.9%** vs v2.5 `457.8 MB` dan **2.30x lebih ringan** dari Chrome 159 `411.4 MB` PrivWS / `599.1 MB` Commit).
+  - **YouTube 4K60 Play (`aqz-KE-bpKQ`) @34s:** `330.8 MB` (v2.5) -> **`299.0 MB`** (v3.0, **-9.6% vs v2.5**, GPU turun `-9.9 MB`, **-36.7% lebih ringan vs Chrome 159** `472.1 MB` dengan peak `@22s` Chrome `634.8 MB` vs v3.0 `210.8 MB`).
+  - **Twitch Live (`twitch.tv`) @22s -> @34s:** `190.6 -> 238.7 MB` (v2.5) -> **`159.8 -> 223.3 MB`** (v3.0, **-6.5% vs v2.5** dan **3.10x lebih ringan vs Chrome 159** `692.2 MB` / peak `872.3 MB` / `35 proses`).
+- **Impact & Integrity:**
+  - Seluruh jaminan v2.5 tetap 100% utuh: Clean Desktop Integrity (`hasWebview=false`, `hasKeyBridge=false`, `chromeKeys=["loadTimes","csi","app"]`, `webdriver=false`), Secure DNS Cloudflare DoH (`Local State`), dan `C:\CraftbyAlbert\Craft Anything\craft-anything.exe` (`C722BB93E201354A88AE8486DDF26321FDD451E5F20F6D3C462C219035297DB3`).

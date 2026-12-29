@@ -201,7 +201,7 @@ function makeMockApi(): BeyondCraftApi {
 }
 
 describe("BeyondCraft Svelte 5 Adaptive Surfaces", () => {
-  it("ChromeTop renders horizontal tabs, shield counter, clean RAM pill, dynamic search engine placeholder, and toggles vertical layout", async () => {
+  it("ChromeTop renders minimal production horizontal tabs, shield counter, dynamic search engine placeholder, and opens Extensions tab directly", async () => {
     const api = makeMockApi();
     render(ChromeTop, {
       props: {
@@ -214,11 +214,15 @@ describe("BeyondCraft Svelte 5 Adaptive Surfaces", () => {
     expect(screen.getByText("Google")).toBeInTheDocument();
     expect(screen.getByText("GitHub")).toBeInTheDocument();
     expect(screen.getByText("14")).toBeInTheDocument();
-    expect(screen.getByText("52 MB")).toBeInTheDocument();
+    // Always-on RAM pill & cluttered layout toggles removed from ChromeTop
+    expect(screen.queryByText("52 MB")).not.toBeInTheDocument();
     expect(screen.getByPlaceholderText(/Search DuckDuckGo or enter URL/i)).toBeInTheDocument();
 
-    await fireEvent.click(screen.getByTitle("Switch to Vertical Sidebar Tabs"));
-    expect(api.setLayoutMode).toHaveBeenCalledWith("win-1", "vertical");
+    await fireEvent.click(screen.getByTitle("Extensions & Userscripts (beyondcraft://extensions)"));
+    expect(api.openTab).toHaveBeenCalledWith({
+      windowId: "win-1",
+      url: "beyondcraft://extensions",
+    });
   });
 
   it("ChromeSidebar renders workspaces and vertical tab list without sleep clutter", async () => {
