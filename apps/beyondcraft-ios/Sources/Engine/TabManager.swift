@@ -20,16 +20,18 @@ final class TabManager: ObservableObject {
 
     private static let maxLiveWebViews = 6
 
-    init(storage: BrowserStorage = BrowserStorage(), shield: ShieldEngine = ShieldEngine()) {
-        self.storage = storage
-        self.shield = shield
+    init(storage: BrowserStorage? = nil, shield: ShieldEngine? = nil) {
+        let resolvedStorage = storage ?? BrowserStorage()
+        let resolvedShield = shield ?? ShieldEngine()
+        self.storage = resolvedStorage
+        self.shield = resolvedShield
 
         let initialTab = BrowserTab(isPrivate: false)
         self.tabs = [initialTab]
         self.activeTabID = initialTab.id
 
         // Reapply native content blocker rules to any already-mounted WebView once compiled.
-        shield.$compiledRuleList
+        resolvedShield.$compiledRuleList
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
                 self?.reapplyShieldToAllTabs()
