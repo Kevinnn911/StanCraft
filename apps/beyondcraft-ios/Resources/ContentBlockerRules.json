@@ -1,0 +1,3829 @@
+[
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?doubleclick\\.net[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?googlesyndication\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?googleadservices\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?adservice\\.google\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?pagead2\\.googlesyndication\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?tpc\\.googlesyndication\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?partner\\.googleadservices\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?fundingchoicesmessages\\.google\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?ads\\.pubmatic\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?hbopenbid\\.pubmatic\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?adnxs\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?ib\\.adnxs\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?criteo\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?criteo\\.net[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?static\\.criteo\\.net[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?taboola\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?cdn\\.taboola\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?trc\\.taboola\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?outbrain\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?widgets\\.outbrain\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?mgid\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?servicer\\.mgid\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?amazon-adsystem\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?aax\\.amazon-adsystem\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?fls-na\\.amazon\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?rubiconproject\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?fastlane\\.rubiconproject\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?openx\\.net[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?casalemedia\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?htlb\\.casalemedia\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?indexww\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?advertising\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?adform\\.net[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?adroll\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?adsrvr\\.org[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?agkn\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?bidswitch\\.net[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?bluekai\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?bounceexchange\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?contextweb\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?dotomi\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?everesttech\\.net[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?exelator\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?eyeota\\.net[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?gumgum\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?id5-sync\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?improvedigital\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?inmobi\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?kargo\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?lijit\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?liadm\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?liveintent\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?lotame\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?crwdcntrl\\.net[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?mathtag\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?media\\.net[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?contextual\\.media\\.net[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?mediavine\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?scripts\\.mediavine\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?moatads\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?z\\.moatads\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?narrativ\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?nativo\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?onetag-sys\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?pippio\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?prebid\\.org[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?pub\\.network[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?revcontent\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?rfihub\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?rlcdn\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?sharethrough\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?simpli\\.fi[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?smartadserver\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?sonobi\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?spotxchange\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?tapad\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?teads\\.tv[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?33across\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?triplelift\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?turn\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?undertone\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?yieldmo\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?zedo\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?popads\\.net[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?popcash\\.net[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?propellerads\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?adsterra\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?exoclick\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?juicyads\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?trafficjunky\\.net[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?doubleverify\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?adsafeprotected\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?integralads\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?google-analytics\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?ssl\\.google-analytics\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?googletagmanager\\.com/gtag/js",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?googletagmanager\\.com/gtm\\.js",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?analytics\\.google\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?stats\\.g\\.doubleclick\\.net[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?scorecardresearch\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?sb\\.scorecardresearch\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?quantserve\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?pixel\\.quantserve\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?hotjar\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?static\\.hotjar\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?script\\.hotjar\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?fullstory\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?edge\\.fullstory\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?clarity\\.ms[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?c\\.clarity\\.ms[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?logrocket\\.io[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?cdn\\.logrocket\\.io[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?mouseflow\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?crazyegg\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?luckyorange\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?inspectlet\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?heapanalytics\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?cdn\\.heapanalytics\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?mixpanel\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?cdn\\.mxpnl\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?amplitude\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?cdn\\.amplitude\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?cdn\\.segment\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?api\\.segment\\.io[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?posthog\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?app\\.posthog\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?sentry\\.io/api/",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?browser\\.sentry-cdn\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?bam\\.nr-data\\.net[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?js-agent\\.newrelic\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?datadoghq-browser-agent\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?omtrdc\\.net[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?demdex\\.net[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?krxd\\.net[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?chartbeat\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?static\\.chartbeat\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?parsely\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?cdn\\.parsely\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?newrelic\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?optimizely\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?cdn\\.optimizely\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?vwo\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?dev\\.visualwebsiteoptimizer\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?launchdarkly\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?bugsnag\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?rollbar\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?branch\\.io[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?app\\.link[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?appsflyer\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?adjust\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?kochava\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?onesignal\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?cdn\\.onesignal\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?intercom\\.io[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?widget\\.intercom\\.io[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?drift\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?js\\.driftt\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?hubspot\\.com/hs-scripts",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?js\\.hs-analytics\\.net[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?js\\.hs-banner\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?js\\.hsforms\\.net[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?marketo\\.net[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?munchkin\\.marketo\\.net[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?pardot\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?pi\\.pardot\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?connect\\.facebook\\.net/en_US/fbevents\\.js",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?facebook\\.com/tr",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?analytics\\.tiktok\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?ads\\.twitter\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?static\\.ads-twitter\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?analytics\\.twitter\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?t\\.co/i/adsct",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?bat\\.bing\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?snap\\.licdn\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?px\\.ads\\.linkedin\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?ct\\.pinterest\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?sc-static\\.net/scevent\\.min\\.js",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?alb\\.reddit\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?events\\.redditmedia\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?ads\\.yahoo\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?analytics\\.yahoo\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?mc\\.yandex\\.ru[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?top-fwz1\\.mail\\.ru[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?youtube\\.com/pagead/",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?youtube\\.com/api/stats/ads",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?youtube\\.com/ptracking",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?google\\.com/pagead/",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?play\\.google\\.com/log",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?imasdk\\.googleapis\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?s0\\.2mdn\\.net[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?pubads\\.g\\.doubleclick\\.net[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?histats\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?acscdn\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?adskeeper\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?adskeeper\\.co\\.uk[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?profitablegate\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?profitabledisplaynetwork\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?profitablecpmrate\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?highrevenuegate\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?highperformanceformat\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?effectivegatecpm\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?topcreativeformat\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?monetag\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?alwingulla\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?glizauvo\\.net[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?hilltopads\\.net[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?clickadu\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?plugrush\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?tsyndicate\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?realsrv\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?exosrv\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?trafficstars\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?bebi\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?dtscout\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?onclickalgo\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?onclickperformance\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?onclickmax\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?onclkds\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?pushub\\.net[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?pushame\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?a-ads\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?popunder\\.net[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?popmyads\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?adcash\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?admaven\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?richpush\\.co[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?galaksion\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?bidvertiser\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?infolinks\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?acint\\.net[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?betteradsystem\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?exdynsrv\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?magsrv\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?bidgear\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?adtng\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?adsco\\.re[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?wpadmngr\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?inpagepush\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?dolohen\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?whos\\.amung\\.us[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?waust\\.at[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?amung\\.us[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?adfox\\.yandex\\.ru[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?dtiserv2\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?cpmstar\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?adspyglass\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?twinrdsyn\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?twinrdengine\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?rtmark\\.net[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?o333o\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?clksite\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?deloplen\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?vdo\\.ai[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?brid\\.tv[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?connatix\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?primis\\.tech[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?anyclip\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?jwpltx\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?ping\\.chartbeat\\.net[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?coinhive\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?coin-hive\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?cryptoloot\\.pro[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?authedmine\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?minero\\.cc[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+([^:/]+\\.)?webminepool\\.com[:/]",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+[^/]+.*/pagead/js/adsbygoogle\\.js",
+      "load-type": [
+        "third-party"
+      ],
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+[^/]+.*/ads/banner\\.js",
+      "load-type": [
+        "third-party"
+      ],
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+[^/]+.*/advert/",
+      "load-type": [
+        "third-party"
+      ],
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+[^/]+.*/adserver/",
+      "load-type": [
+        "third-party"
+      ],
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+[^/]+.*/prebid\\.js",
+      "load-type": [
+        "third-party"
+      ],
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://+[^/]+.*/prebid\\.min\\.js",
+      "load-type": [
+        "third-party"
+      ],
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": ".*",
+      "unless-domain": [
+        "*challenges.cloudflare.com",
+        "*recaptcha.net",
+        "*hcaptcha.com",
+        "*accounts.google.com"
+      ]
+    },
+    "action": {
+      "type": "css-display-none",
+      "selector": ".adsbygoogle, ins.adsbygoogle, .ad-banner, .ad-container, .ad-wrapper, .ad-slot, .ad-unit, .ad-box, .ad-leaderboard, .ad-sidebar, .floating-ad, .sticky-ad, .banner-ads, .ads-container, .popunder-overlay, .module_single_ads, .dooplay_ads, .sponsored-content, .sponsored-post, .outbrain-widget, .taboola-widget, [id^=\"google_ads_iframe\"], [id^=\"div-gpt-ad\"], [data-ad-slot], [data-ad-client], [data-testid=\"placementTracking\"], ytd-ad-slot-renderer, ytd-promoted-sparkles-web-renderer, ytd-display-ad-renderer, .ytp-ad-overlay-container"
+    }
+  }
+]

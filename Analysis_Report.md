@@ -308,3 +308,18 @@ Log implementasi resmi proyek **StanCraft Suite Launcher** dan **BeyondCraft Bro
   - **Twitch Live (`twitch.tv`) @22s -> @34s:** `190.6 -> 238.7 MB` (v2.5) -> **`159.8 -> 223.3 MB`** (v3.0, **-6.5% vs v2.5** dan **3.10x lebih ringan vs Chrome 159** `692.2 MB` / peak `872.3 MB` / `35 proses`).
 - **Impact & Integrity:**
   - Seluruh jaminan v2.5 tetap 100% utuh: Clean Desktop Integrity (`hasWebview=false`, `hasKeyBridge=false`, `chromeKeys=["loadTimes","csi","app"]`, `webdriver=false`), Secure DNS Cloudflare DoH (`Local State`), dan `C:\CraftbyAlbert\Craft Anything\craft-anything.exe` (`C722BB93E201354A88AE8486DDF26321FDD451E5F20F6D3C462C219035297DB3`).
+
+
+## [DONE] BeyondCraft iOS v3.0 — Native SwiftUI + WKWebView Browser & Free GitHub Actions CI (.ipa)
+
+- **Status:** `[DONE]` — Seluruh 16 file Swift, `project.yml`, `Info.plist`, `AppIcon-1024.png` (1024x1024 RGB opaque), 272 aturan WebKit `ContentBlockerRules.json`, workflow CI `.github/workflows/beyondcraft-ios.yml`, serta panduan instalasi `INSTALL_IPHONE.md` telah dibangun dan lolos validasi statis lokal (Swift tokenizer 16/16, XML plist, JSON, YAML `safe_load`, Zero Emoji Policy, dan ESLint monorepo).
+- **Feature:**
+  1. **Native SwiftUI + `WKWebView` Multi-Tab Browser (`apps/beyondcraft-ios/Sources/`):**
+     - `Core/`: `Theme.swift` (Monochrome Industrial Dark/Light/System), `Models.swift`, `OmniboxResolver.swift` (deteksi URL, search engine Google/DuckDuckGo/Brave/Bing, bangs `!g`/`!yt`/`!gh`/`!w`/`!ddg`, pemblokiran skema berbahaya `javascript:`/`vbscript:`/`data:`/`file:`), `BrowserStorage.swift` (persistensi JSON atomik untuk Settings, Bookmarks, History, dan Shield allowlist), dan `ShieldEngine.swift` (kompilasi native `WKContentRuleList` + pemblokir pop-under streaming dengan pengecualian Cloudflare/reCAPTCHA/hCaptcha).
+     - `Engine/`: `BrowserTab.swift` (lazy `WKWebView` — 0 alokasi WebKit di NewTab, KVO progres/title/URL/navigasi, Find in Page native iOS 16 `UIFindInteraction`, Request Desktop Site), `TabManager.swift` (tab Standar + Private `WKWebsiteDataStore.nonPersistent()`, eviksi LRU otomatis > 6 WebView aktif + respons `didReceiveMemoryWarningNotification`), dan `WebViewContainer.swift` (`@MainActor` delegate, swipe back/forward native, pull-to-refresh, zero JS bridge injeksi di halaman eksternal).
+     - `Views/`: `BrowserRootView.swift`, `AddressToolbarView.swift` (address bar bawah untuk 1 tangan / opsi atas di Settings, autocomplete Bookmarks + History, Shield toggle, Action Menu), `NewTabView.swift` (permukaan flat ultra-ringan + Quick Access), `TabSwitcherView.swift`, `LibraryView.swift`, `SettingsView.swift` (termasuk panduan Cloudflare 1.1.1.1 DoH native iOS), dan `ShareSheet.swift`.
+  2. **Automated Cloud Build Tanpa Mac & Xcode (`.github/workflows/beyondcraft-ios.yml`, `apps/beyondcraft-ios/project.yml`, `scripts/generate_content_blocker.mjs`):**
+     - Workflow `macos-latest` gratis: sinkronisasi 272 filter `baseline_filters.txt` -> `ContentBlockerRules.json`, generate Xcode project dengan `xcodegen`, kompilasi Release `arm64` unsigned, verifikasi binary `arm64` + `plutil -lint` + `Assets.car`, upload artifact `BeyondCraft-iOS.ipa` + SHA-256, dan publikasi otomatis ke **GitHub Releases (`ios-latest`)** untuk unduhan 1-tap langsung di iPhone (SideStore / AltStore / Sideloadly).
+- **Impact:**
+  - Pengguna di Windows tanpa Mac maupun Xcode dapat men-build dan mengunduh **`BeyondCraft-iOS.ipa`** secara gratis 100% (\$0) lewat GitHub Actions publik, lalu menginstalnya langsung ke iPhone via SideStore/Sideloadly.
+  - `C:\CraftbyAlbert\Craft Anything\craft-anything.exe` tetap 100% utuh (`C722BB93E201354A88AE8486DDF26321FDD451E5F20F6D3C462C219035297DB3`).

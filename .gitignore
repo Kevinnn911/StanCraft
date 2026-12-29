@@ -1,8 +1,11 @@
 # Build outputs
 target/
 dist/
+dist-ios/
 **/dist/
 **/out/
+apps/beyondcraft-ios/build/
+apps/beyondcraft-ios/BeyondCraft.xcodeproj/
 
 # Node dependencies
 node_modules/

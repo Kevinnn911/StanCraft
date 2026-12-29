@@ -1,0 +1,134 @@
+# File: .github/workflows/beyondcraft-ios.yml
+name: Build BeyondCraft iOS (.ipa)
+
+on:
+  push:
+    branches:
+      - main
+      - feat/stancraft-beyondcraft-v1
+    tags:
+      - "v*-ios"
+    paths:
+      - "apps/beyondcraft-ios/**"
+      - "apps/beyondcraft/src-tauri/resources/baseline_filters.txt"
+      - ".github/workflows/beyondcraft-ios.yml"
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "Publish BeyondCraft-iOS.ipa to GitHub Releases for 1-tap iPhone download"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  build-ipa:
+    name: Build Unsigned iOS IPA (arm64)
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Sync and validate WebKit ContentBlocker rules
+        run: |
+          node apps/beyondcraft-ios/scripts/generate_content_blocker.mjs
+          python3 -m json.tool apps/beyondcraft-ios/Resources/ContentBlockerRules.json > /dev/null
+
+      - name: Install XcodeGen
+        run: |
+          brew install xcodegen
+          xcodegen --version
+          xcodebuild -version
+
+      - name: Generate Xcode project
+        working-directory: apps/beyondcraft-ios
+        run: |
+          xcodegen generate
+
+      - name: Build unsigned Release arm64 iOS app
+        working-directory: apps/beyondcraft-ios
+        run: |
+          xcodebuild \
+            -project BeyondCraft.xcodeproj \
+            -scheme BeyondCraft \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            ONLY_ACTIVE_ARCH=NO \
+            build
+
+      - name: Package and verify BeyondCraft-iOS.ipa
+        run: |
+          set -euo pipefail
+          APP_PATH="apps/beyondcraft-ios/build/Build/Products/Release-iphoneos/BeyondCraft.app"
+          test -d "$APP_PATH"
+
+          mkdir -p dist-ios/Payload
+          cp -R "$APP_PATH" dist-ios/Payload/BeyondCraft.app
+          rm -rf dist-ios/Payload/BeyondCraft.app/_CodeSignature
+
+          # Verify arm64 binary, Info.plist, compiled asset catalog, and shield rules.
+          file dist-ios/Payload/BeyondCraft.app/BeyondCraft | grep -q "arm64"
+          plutil -lint dist-ios/Payload/BeyondCraft.app/Info.plist
+          test -f dist-ios/Payload/BeyondCraft.app/ContentBlockerRules.json
+          test -f dist-ios/Payload/BeyondCraft.app/Assets.car
+
+          (cd dist-ios && zip -qr BeyondCraft-iOS.ipa Payload)
+          ls -lh dist-ios/BeyondCraft-iOS.ipa
+          shasum -a 256 dist-ios/BeyondCraft-iOS.ipa | tee dist-ios/BeyondCraft-iOS.ipa.sha256
+
+      - name: Upload BeyondCraft-iOS.ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: BeyondCraft-iOS-ipa
+          path: |
+            dist-ios/BeyondCraft-iOS.ipa
+            dist-ios/BeyondCraft-iOS.ipa.sha256
+          retention-days: 90
+
+      - name: Publish direct-download GitHub Release
+        if: >-
+          (github.event_name == 'workflow_dispatch' && inputs.publish_release == true) ||
+          github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            RELEASE_TAG="${GITHUB_REF#refs/tags/}"
+            RELEASE_TITLE="BeyondCraft iOS (${RELEASE_TAG})"
+          else
+            RELEASE_TAG="ios-latest"
+            RELEASE_TITLE="BeyondCraft iOS (Latest Build)"
+          fi
+
+          SHA256="$(awk '{print $1}' dist-ios/BeyondCraft-iOS.ipa.sha256)"
+          printf '%s\n' \
+            'Automated unsigned arm64 iOS release of **BeyondCraft iOS** built on GitHub Actions (`macos-latest`).' \
+            '' \
+            '- **File:** `BeyondCraft-iOS.ipa`' \
+            "- **SHA-256:** \`${SHA256}\`" \
+            '- **Minimum iOS:** iOS 16.0+' \
+            '- **Install:** Download `BeyondCraft-iOS.ipa` directly on iPhone and open in **SideStore**, **AltStore**, or install from Windows with **Sideloadly**.' \
+            > dist-ios/release-notes.md
+
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" dist-ios/BeyondCraft-iOS.ipa dist-ios/BeyondCraft-iOS.ipa.sha256 --clobber
+            gh release edit "$RELEASE_TAG" --title "$RELEASE_TITLE" --notes-file dist-ios/release-notes.md
+          else
+            gh release create "$RELEASE_TAG" dist-ios/BeyondCraft-iOS.ipa dist-ios/BeyondCraft-iOS.ipa.sha256 \
+              --title "$RELEASE_TITLE" \
+              --notes-file dist-ios/release-notes.md
+          fi
