@@ -9,14 +9,15 @@ use crate::hibernation::{
     HIGH_WATER_RELIEF_COOLDOWN_SECS,
 };
 use crate::layout::{compute_window_layout, LayoutMode, LayoutRect, SidebarDrawer, WindowLayoutConfig};
+use crate::network::{sync_webview2_local_state_doh, validate_network_settings, NetworkSettings};
 use crate::omnibox::OmniboxSuggestion;
 use crate::storage::{BrowserDb, SavedTabRecord, UserscriptRecord, WorkspaceRecord};
 use crate::webview_com::{
-    apply_lean_webview_settings, attach_tab_com_hooks, build_canonical_env_spec_for_profile,
-    capture_tab_scroll_y, configure_webview_builder, focus_webview, raise_overlay_webview,
-    resume_tab_webview, set_memory_usage_target_level, set_muted_for_webview,
-    set_webview_clipsiblings, set_webview_visible, set_zoom_for_webview, MemoryProfile,
-    WebViewEnvSpec,
+    apply_lean_webview_settings, attach_chrome_accelerator_hook, attach_tab_com_hooks,
+    build_canonical_env_spec_with_network, capture_tab_scroll_y, configure_webview_builder,
+    focus_webview, raise_overlay_webview, resume_tab_webview, set_memory_usage_target_level,
+    set_muted_for_webview, set_webview_clipsiblings, set_webview_visible, set_zoom_for_webview,
+    MemoryProfile, WebViewEnvSpec,
 };
 use serde::{Deserialize, Serialize};
 use stancraft_core::config::{load_config, SuiteConfig};
@@ -107,6 +108,8 @@ pub struct BrowserWindowSnapshot {
     pub eco_mode: bool,
     pub max_tabs_per_window: usize,
     pub max_ram_budget_mb: u64,
+    pub network_settings: NetworkSettings,
+    pub network_restart_required: bool,
     pub notice: Option<String>,
 }
 
@@ -136,7 +139,6 @@ pub struct BrowserState {
     pub profile_dir: PathBuf,
     pub extensions_dir: PathBuf,
     pub is_incognito: bool,
-    pub bridge_token: String,
     pub env_spec: WebViewEnvSpec,
     pub db: Arc<BrowserDb>,
     pub shield: RwLock<ShieldEngine>,
@@ -146,6 +148,8 @@ pub struct BrowserState {
     pub default_search_engine: RwLock<String>,
     pub hibernation_timeout_secs: AtomicU64,
     pub google_suggest_enabled: RwLock<bool>,
+    pub network_settings: RwLock<NetworkSettings>,
+    pub network_restart_required: AtomicBool,
     pub memory_profile: RwLock<MemoryProfile>,
     pub max_tabs_per_window: AtomicUsize,
     pub max_ram_budget_mb: AtomicU64,
@@ -212,8 +216,8 @@ impl BrowserState {
             .map(|v| v != "false")
             .unwrap_or(true);
 
-        // Inherit user's saved search engine & autocomplete preference read-only in Incognito
-        let (incognito_engine, incognito_suggest) = if is_incognito {
+        // Inherit user's saved search engine, autocomplete, and network settings read-only in Incognito
+        let (incognito_engine, incognito_suggest, incognito_network) = if is_incognito {
             let base_db_path = paths.profiles_dir.join(&profile_slug).join("beyondcraft.db");
             if base_db_path.exists() {
                 BrowserDb::open(&base_db_path)
@@ -225,31 +229,44 @@ impl BrowserState {
                                 .get_setting("google_suggest_enabled")
                                 .ok()
                                 .flatten()
-                                .map(|v| v != "false"),
+                                .map(|v| v == "true"),
+                            base_db
+                                .get_setting("network_settings")
+                                .ok()
+                                .flatten()
+                                .and_then(|raw| serde_json::from_str::<NetworkSettings>(&raw).ok())
+                                .and_then(|cfg| validate_network_settings(&cfg).ok()),
                         )
                     })
-                    .unwrap_or((None, None))
+                    .unwrap_or((None, None, None))
             } else {
-                (None, None)
+                (None, None, None)
             }
         } else {
-            (None, None)
+            (None, None, None)
         };
 
         let default_search_engine = incognito_engine
             .or_else(|| db.get_setting("default_search_engine").ok().flatten())
             .unwrap_or_else(|| "google".to_string());
 
-        // One-time migration to v6: clean single default engine (full Chrome speed, zero eco/cap/sleep/tab-limit clutter)
+        // One-time migration to v7: clean single default engine + local-only omnibox default
+        // (stops bare reqwest Google Suggest pings that trigger /sorry reCAPTCHA) + default Cloudflare DoH
         if !is_incognito {
             let perf_ver = db.get_setting("perf_profile_version").ok().flatten();
-            if perf_ver.as_deref() != Some("6") {
+            if perf_ver.as_deref() != Some("7") {
                 let _ = db.set_setting("memory_profile", MemoryProfile::TurboLite.as_str());
                 let _ = db.set_setting("max_ram_budget_mb", "0");
                 let _ = db.set_setting("hibernation_timeout_secs", "0");
                 let _ = db.set_setting("max_tabs_per_window", "0");
                 let _ = db.set_setting("eco_mode", "false");
-                let _ = db.set_setting("perf_profile_version", "6");
+                let _ = db.set_setting("google_suggest_enabled", "false");
+                if db.get_setting("network_settings").ok().flatten().is_none() {
+                    if let Ok(raw) = serde_json::to_string(&NetworkSettings::default()) {
+                        let _ = db.set_setting("network_settings", &raw);
+                    }
+                }
+                let _ = db.set_setting("perf_profile_version", "7");
             }
         }
 
@@ -267,9 +284,19 @@ impl BrowserState {
                 db.get_setting("google_suggest_enabled")
                     .ok()
                     .flatten()
-                    .map(|v| v != "false")
+                    .map(|v| v == "true")
             })
-            .unwrap_or(true);
+            .unwrap_or(false);
+
+        let network_settings = incognito_network
+            .or_else(|| {
+                db.get_setting("network_settings")
+                    .ok()
+                    .flatten()
+                    .and_then(|raw| serde_json::from_str::<NetworkSettings>(&raw).ok())
+                    .and_then(|cfg| validate_network_settings(&cfg).ok())
+            })
+            .unwrap_or_default();
 
         let max_tabs_per_window = db
             .get_setting("max_tabs_per_window")
@@ -297,9 +324,14 @@ impl BrowserState {
 
         let suite_config = load_config(&paths.config_path).unwrap_or_default();
         let shield = ShieldEngine::new_with_baseline(&paths.adblock_dir, &custom_rules);
-        let env_spec =
-            build_canonical_env_spec_for_profile(&profile_dir, is_incognito, memory_profile);
-        let bridge_token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+        let env_spec = build_canonical_env_spec_with_network(
+            &profile_dir,
+            is_incognito,
+            memory_profile,
+            &network_settings,
+        );
+        // Sync Chromium Local State Secure DNS (DoH) BEFORE any WebView2 environment boots
+        let _ = sync_webview2_local_state_doh(&env_spec.data_directory, &network_settings);
 
         Ok(Arc::new(Self {
             paths,
@@ -307,7 +339,6 @@ impl BrowserState {
             profile_dir,
             extensions_dir,
             is_incognito,
-            bridge_token,
             env_spec,
             db,
             shield: RwLock::new(shield),
@@ -317,6 +348,8 @@ impl BrowserState {
             default_search_engine: RwLock::new(default_search_engine),
             hibernation_timeout_secs: AtomicU64::new(hibernation_timeout_secs),
             google_suggest_enabled: RwLock::new(google_suggest_enabled),
+            network_settings: RwLock::new(network_settings),
+            network_restart_required: AtomicBool::new(false),
             memory_profile: RwLock::new(memory_profile),
             max_tabs_per_window: AtomicUsize::new(max_tabs_per_window),
             max_ram_budget_mb: AtomicU64::new(max_ram_budget_mb),
@@ -669,6 +702,8 @@ impl BrowserState {
             eco_mode: matches!(memory_profile, MemoryProfile::UltraLite | MemoryProfile::EcoCpu),
             max_tabs_per_window,
             max_ram_budget_mb,
+            network_settings: self.network_settings.read().expect("network").clone(),
+            network_restart_required: self.network_restart_required.load(Ordering::Relaxed),
             notice: win.notice.clone(),
         })
     }
@@ -1034,6 +1069,7 @@ impl BrowserState {
             .map_err(|e| e.to_string())?;
         apply_lean_webview_settings(&top_wv, true);
         set_memory_usage_target_level(&top_wv, true);
+        attach_chrome_accelerator_hook(&top_wv, Arc::clone(self), app.clone(), wid.clone());
 
         {
             let mut windows = self.windows.lock().expect("windows");
@@ -1250,6 +1286,32 @@ impl BrowserState {
         }
     }
 
+    /// Persists all open tabs, spawns a fresh BeyondCraft instance with `--wait-pid <current_pid>`
+    /// so the relaunched process cleanly initializes WebView2 with updated Secure DNS / Proxy
+    /// settings after this instance releases its Named Pipe, then closes all windows and exits.
+    pub fn relaunch_profile(&self, app: &AppHandle) -> Result<(), String> {
+        self.persist_session();
+        let net_cfg = self.network_settings.read().expect("network").clone();
+        let _ = sync_webview2_local_state_doh(&self.env_spec.data_directory, &net_cfg);
+
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let mut cmd = std::process::Command::new(exe);
+        cmd.arg("--wait-pid").arg(std::process::id().to_string());
+        if self.is_incognito {
+            cmd.arg("--incognito");
+        } else {
+            cmd.arg("--profile").arg(&self.profile_slug);
+        }
+        cmd.spawn().map_err(|e| e.to_string())?;
+
+        let all_wids: Vec<String> = self.windows.lock().expect("windows").keys().cloned().collect();
+        for wid in all_wids {
+            self.close_browser_window(app, &wid);
+        }
+        app.exit(0);
+        Ok(())
+    }
+
     pub fn open_tab(
         self: &Arc<Self>,
         app: &AppHandle,
@@ -1373,7 +1435,18 @@ impl BrowserState {
             url.to_string()
         };
 
-        let wv_url = Self::webview_url_for_tab(url, window_id);
+        let is_external_http = !Self::is_internal_url(url)
+            && (url.starts_with("http://") || url.starts_with("https://"));
+        let (wv_url, deferred_external_url) = if is_external_http {
+            (
+                WebviewUrl::External(
+                    url::Url::parse("about:blank").expect("about:blank is valid"),
+                ),
+                Some(url.to_string()),
+            )
+        } else {
+            (Self::webview_url_for_tab(url, window_id), None)
+        };
         let builder = configure_webview_builder(
             tauri::webview::WebviewBuilder::new(&tid, wv_url),
             &self.env_spec,
@@ -1385,8 +1458,6 @@ impl BrowserState {
                 LogicalSize::new(1000.0, 680.0),
             )
             .map_err(|e| e.to_string())?;
-
-        attach_tab_com_hooks(&tab_wv, Arc::clone(self), app.clone(), window_id.to_string(), tid.clone());
 
         {
             let mut tabs = self.tabs.lock().expect("tabs");
@@ -1415,6 +1486,15 @@ impl BrowserState {
                 },
             );
         }
+
+        attach_tab_com_hooks(
+            &tab_wv,
+            Arc::clone(self),
+            app.clone(),
+            window_id.to_string(),
+            tid.clone(),
+            deferred_external_url,
+        );
 
         {
             let mut windows = self.windows.lock().expect("windows");
@@ -1537,7 +1617,18 @@ impl BrowserState {
             return false;
         };
 
-        let wv_url = Self::webview_url_for_tab(&url, window_id);
+        let is_external_http = !Self::is_internal_url(&url)
+            && (url.starts_with("http://") || url.starts_with("https://"));
+        let (wv_url, deferred_external_url) = if is_external_http {
+            (
+                WebviewUrl::External(
+                    url::Url::parse("about:blank").expect("about:blank is valid"),
+                ),
+                Some(url.clone()),
+            )
+        } else {
+            (Self::webview_url_for_tab(&url, window_id), None)
+        };
         let builder = configure_webview_builder(
             tauri::webview::WebviewBuilder::new(tab_id, wv_url),
             &self.env_spec,
@@ -1556,6 +1647,7 @@ impl BrowserState {
             app.clone(),
             window_id.to_string(),
             tab_id.to_string(),
+            deferred_external_url,
         );
         if (zoom - 1.0).abs() > f64::EPSILON {
             set_zoom_for_webview(&tab_wv, zoom);
@@ -1927,6 +2019,11 @@ mod tests {
         assert_eq!(st.hibernation_timeout_secs.load(Ordering::Relaxed), 0);
         assert_eq!(st.max_tabs_per_window.load(Ordering::Relaxed), 0);
         assert_eq!(st.max_ram_budget_mb.load(Ordering::Relaxed), 0);
+        assert!(!*st.google_suggest_enabled.read().expect("suggest"));
+        let net = st.network_settings.read().expect("net");
+        assert_eq!(net.doh_mode, crate::network::SecureDnsMode::Secure);
+        assert_eq!(net.doh_provider, "cloudflare");
+        assert_eq!(net.proxy_mode, crate::network::ProxyMode::System);
     }
 
     #[test]

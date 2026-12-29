@@ -13,6 +13,7 @@ import type {
   ImportSummary,
   LayoutMode,
   MemoryProfile,
+  NetworkSettings,
   OmniboxSuggestion,
   OverlayKind,
   ProfileInfo,
@@ -137,8 +138,10 @@ export interface BeyondCraftApi {
     ecoMode?: boolean;
     maxTabsPerWindow?: number;
     maxRamBudgetMb?: number;
+    networkSettings?: NetworkSettings;
     suiteConfig?: SuiteConfig;
   }) => Promise<void>;
+  relaunchBrowser?: () => Promise<void>;
   dismissWindowNotice: (windowId?: string) => Promise<void>;
   windowMinimize: (windowId: string) => Promise<void>;
   windowToggleMaximize: (windowId: string) => Promise<void>;
@@ -271,6 +274,7 @@ export const browserApi: BeyondCraftApi = {
     ecoMode,
     maxTabsPerWindow,
     maxRamBudgetMb,
+    networkSettings,
     suiteConfig,
   }) =>
     invoke("update_browser_settings", {
@@ -283,9 +287,11 @@ export const browserApi: BeyondCraftApi = {
         eco_mode: ecoMode ?? null,
         max_tabs_per_window: maxTabsPerWindow ?? null,
         max_ram_budget_mb: maxRamBudgetMb ?? null,
+        network_settings: networkSettings ?? null,
         suite_config: suiteConfig ?? null,
       },
     }),
+  relaunchBrowser: () => invoke("relaunch_browser"),
   dismissWindowNotice: (windowId) =>
     invoke("dismiss_window_notice", { windowId: windowId ?? null }),
   windowMinimize: (windowId) => invoke("browser_window_minimize", { windowId }),

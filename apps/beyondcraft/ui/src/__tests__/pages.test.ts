@@ -87,11 +87,20 @@ const snapshot: BrowserWindowSnapshot = {
   },
   default_search_engine: "google",
   hibernation_timeout_secs: 0,
-  google_suggest_enabled: true,
+  google_suggest_enabled: false,
   memory_profile: "turbo_lite",
   eco_mode: false,
   max_tabs_per_window: 0,
   max_ram_budget_mb: 0,
+  network_settings: {
+    doh_mode: "secure",
+    doh_provider: "cloudflare",
+    doh_custom_url: "",
+    proxy_mode: "system",
+    proxy_server: "",
+    proxy_bypass_list: "localhost;127.0.0.1;::1;*.local;tauri.localhost",
+  },
+  network_restart_required: false,
   notice: null,
 };
 
@@ -195,6 +204,7 @@ function makeApi(): BeyondCraftApi {
     ]),
     importBookmarks: vi.fn().mockResolvedValue({ folders_imported: 2, bookmarks_imported: 12 }),
     updateBrowserSettings: vi.fn().mockResolvedValue(undefined),
+    relaunchBrowser: vi.fn().mockResolvedValue(undefined),
     dismissWindowNotice: vi.fn().mockResolvedValue(undefined),
     windowMinimize: vi.fn().mockResolvedValue(undefined),
     windowToggleMaximize: vi.fn().mockResolvedValue(undefined),
@@ -315,7 +325,7 @@ describe("BeyondCraft Svelte 5 Internal Pages", () => {
     expect(await screen.findByText("beyondcraft-release.zip")).toBeInTheDocument();
   });
 
-  it("SettingsPage switches search engine to DuckDuckGo and shows detected browser importer", async () => {
+  it("SettingsPage switches search engine, updates Secure DNS & Manual SOCKS5 Proxy, and triggers Save & Restart", async () => {
     const api = makeApi();
     render(SettingsPage, { props: { snapshot, api } });
 
@@ -327,5 +337,22 @@ describe("BeyondCraft Svelte 5 Internal Pages", () => {
       windowId: "win-1",
       defaultSearchEngine: "duckduckgo",
     });
+
+    await fireEvent.click(screen.getByRole("button", { name: "Quad9 (9.9.9.9)" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Manual Proxy" }));
+    const proxyInput = screen.getByLabelText(/Proxy Server/i);
+    await fireEvent.input(proxyInput, { target: { value: "socks5://127.0.0.1:1080" } });
+    await fireEvent.click(screen.getByRole("button", { name: /Save & Restart BeyondCraft/i }));
+
+    expect(api.updateBrowserSettings).toHaveBeenLastCalledWith({
+      windowId: "win-1",
+      networkSettings: expect.objectContaining({
+        doh_mode: "secure",
+        doh_provider: "quad9",
+        proxy_mode: "manual",
+        proxy_server: "socks5://127.0.0.1:1080",
+      }),
+    });
+    expect(api.relaunchBrowser).toHaveBeenCalledTimes(1);
   });
 });

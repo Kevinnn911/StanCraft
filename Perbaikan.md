@@ -208,3 +208,20 @@ Catatan bug, root cause, dan resolusi teknis selama pengembangan dan verifikasi.
   2. Menambahkan spotlight dot-grid GPU-composited (`.sc-dot-grid-glow` + `.sc-dot-grid-bloom`) berbasis `requestAnimationFrame` tanpa reflow dan memperbaiki vertical centering New Tab.
   3. Membuat komponen `<SiteLogo>` dengan 21 logo brand SVG asli + migrasi `bookmarks.favicon_url` + fallback direct-origin `/favicon.ico` zero-telemetry.
 - **Target Deadline:** 2026-12-28 (Selesai)
+
+
+## 16. [HIGH] Pemicuan Berulang Google reCAPTCHA (`/sorry`) & Cloudflare Turnstile ("Verify you are human") pada WebView2 — RESOLVED
+
+- **Location:** `apps/beyondcraft/src-tauri/src/webview_com.rs`, `extensions.rs`, `state.rs`, `omnibox.rs`
+- **Severity:** High (Mengganggu pengalaman browsing harian pada pencarian Google & situs berproteksi Cloudflare)
+- **Status:** RESOLVED & VERIFIED LIVE (`V25_EXTERNAL_AUDIT`: `hasWebview=false`, `hasKeyBridge=false`, `chromeKeys=["loadTimes","csi","app"]`, `webdriver=false`; `Idle NewTab` turun ke **62.4 MB**, `1 Tab Google` **115.3 MB**)
+- **Root Cause:**
+  1. `IsWebMessageEnabled` aktif pada semua tab web eksternal sehingga `window.chrome.webview` serta skrip injeksi `window.__beyondcraftKeyBridgeInstalled` terlihat pada setiap dokumen & iframe Cloudflare/reCAPTCHA (ciri khas embedded automation wrapper).
+  2. `open_tab_with_meta` memulai navigasi eksternal pertama sebelum `attach_tab_com_hooks` selesai memasang filter & pembersih stub, sehingga tab pertama sempat memuat sebelum hook aktif.
+  3. `omnibox.rs` menembak `suggestqueries.google.com` melalui `reqwest` Rust non-browser TLS tanpa cookie tepat sebelum navigasi pencarian Google.
+  4. `TURBO_LITE_ADDITIONAL_ARGS` mematikan `PrivacySandboxAdsAPIsOverride` (memengaruhi *Private State Tokens* Cloudflare) dan `WebResourceRequested` belum memberi pengecualian fast-path pada domain verifikasi resmi.
+- **Solution:**
+  1. Memindahkan seluruh shortcut ke native COM `ICoreWebView2Controller::add_AcceleratorKeyPressed` dan memigrasikan storage `GM_*` Userscript ke `window.localStorage` terisolasi.
+  2. Mematikan `SetIsWebMessageEnabled(false)` + `SetAreHostObjectsAllowed(false)` pada tab eksternal, membersihkan properti stub mati `window.chrome.webview` sebelum skrip halaman/iframe berjalan, serta menunda navigasi eksternal awal hingga seluruh COM hook aktif.
+  3. Menonaktifkan remote Rust Google Suggest secara default (`google_suggest_enabled = false`), menghapus `PrivacySandboxAdsAPIsOverride` dari `--disable-features`, dan mengecualikan domain Cloudflare/reCAPTCHA/hCaptcha/Google Accounts di `WebResourceRequested`.
+- **Target Deadline:** 2026-12-29 (Selesai)

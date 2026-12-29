@@ -497,12 +497,12 @@ pub fn url_matches_userscript(script: &ParsedUserscript, url: &str) -> bool {
 }
 
 /// Wraps a userscript in an isolated IIFE providing safe GM_* APIs (no CORS-bypassing XHR)
-/// authenticated with a per-session secret token closed inside the IIFE scope.
+/// backed by scoped per-script `window.localStorage` so external tabs keep `IsWebMessageEnabled(false)`
+/// with zero `window.chrome.webview` footprint.
 pub fn build_injected_userscript_js(
     script_id: &str,
     parsed: &ParsedUserscript,
     initial_kv: &HashMap<String, String>,
-    bridge_token: &str,
 ) -> String {
     let kv_json = serde_json::to_string(initial_kv).unwrap_or_else(|_| "{}".to_string());
     let info_json = serde_json::json!({
@@ -516,14 +516,24 @@ pub fn build_injected_userscript_js(
     })
     .to_string();
     let id_json = serde_json::to_string(script_id).unwrap_or_else(|_| "\"\"".to_string());
-    let token_json = serde_json::to_string(bridge_token).unwrap_or_else(|_| "\"\"".to_string());
 
     format!(
         r#"(function() {{
   "use strict";
   const __bcScriptId = {id_json};
-  const __bcToken = {token_json};
+  const __bcPrefix = "__bc_us_" + __bcScriptId + ":";
   const __bcStore = Object.assign(Object.create(null), {kv_json});
+  try {{
+    for (let i = 0; i < window.localStorage.length; i++) {{
+      const rawKey = window.localStorage.key(i);
+      if (rawKey && rawKey.startsWith(__bcPrefix)) {{
+        const val = window.localStorage.getItem(rawKey);
+        if (val !== null) {{
+          __bcStore[rawKey.slice(__bcPrefix.length)] = val;
+        }}
+      }}
+    }}
+  }} catch (_) {{}}
   const GM_info = {info_json};
   function GM_addStyle(cssText) {{
     const el = document.createElement("style");
@@ -541,25 +551,14 @@ pub fn build_injected_userscript_js(
     const v = String(value);
     __bcStore[k] = v;
     try {{
-      window.chrome?.webview?.postMessage(JSON.stringify({{
-        type: "userscript_kv_set",
-        token: __bcToken,
-        script_id: __bcScriptId,
-        key: k,
-        value: v
-      }}));
+      window.localStorage.setItem(__bcPrefix + k, v);
     }} catch (_) {{}}
   }}
   function GM_deleteValue(key) {{
     const k = String(key);
     delete __bcStore[k];
     try {{
-      window.chrome?.webview?.postMessage(JSON.stringify({{
-        type: "userscript_kv_delete",
-        token: __bcToken,
-        script_id: __bcScriptId,
-        key: k
-      }}));
+      window.localStorage.removeItem(__bcPrefix + k);
     }} catch (_) {{}}
   }}
   function GM_listValues() {{
@@ -696,10 +695,12 @@ GM_addStyle('body { max-width: 100%; }');
         ));
         assert!(!url_matches_userscript(&parsed, "https://google.com/"));
 
-        let wrapped = build_injected_userscript_js("us-1", &parsed, &HashMap::new(), "test-token");
+        let wrapped = build_injected_userscript_js("us-1", &parsed, &HashMap::new());
         assert!(wrapped.contains("GM_addStyle"));
         assert!(wrapped.contains("GM_getValue"));
+        assert!(wrapped.contains("localStorage"));
         assert!(!wrapped.contains("GM_xmlhttpRequest"));
+        assert!(!wrapped.contains("chrome?.webview"));
     }
 
     #[test]

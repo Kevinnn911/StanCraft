@@ -1,9 +1,15 @@
 <!-- File: apps/beyondcraft/ui/src/pages/SettingsPage.svelte -->
 <script lang="ts">
-  import { Download, RefreshCw, Shield } from "@lucide/svelte";
+  import { Download, Globe, RefreshCw, RotateCcw, Shield } from "@lucide/svelte";
   import { Badge, Button, Card, Input, Toggle, type ThemeMode } from "@stancraft/ui";
   import { searchEngineLabel, type BeyondCraftApi } from "../lib/tauri";
-  import type { BrowserWindowSnapshot, DetectedBrowserProfile } from "../types/browser";
+  import type {
+    BrowserWindowSnapshot,
+    DetectedBrowserProfile,
+    NetworkSettings,
+    ProxyMode,
+    SecureDnsMode,
+  } from "../types/browser";
 
   const SEARCH_ENGINES = [
     { id: "google", label: "Google" },
@@ -16,6 +22,14 @@
     { id: "dark", label: "Dark (Obsidian)" },
     { id: "light", label: "Light (Daylight)" },
     { id: "system", label: "System Auto" },
+  ];
+
+  const DOH_OPTIONS: Array<{ id: string; mode: SecureDnsMode; label: string; detail: string }> = [
+    { id: "cloudflare", mode: "secure", label: "Cloudflare (1.1.1.1)", detail: "Fast encrypted DoH" },
+    { id: "quad9", mode: "secure", label: "Quad9 (9.9.9.9)", detail: "Privacy & threat blocking" },
+    { id: "google", mode: "secure", label: "Google (8.8.8.8)", detail: "Global DoH resolver" },
+    { id: "automatic", mode: "automatic", label: "System Default", detail: "Windows DNS" },
+    { id: "custom", mode: "secure", label: "Custom DoH", detail: "Custom https:// endpoint" },
   ];
 
   const FILTER_PLACEHOLDER = "||ads.example.com^\nexample.com##.promo-banner";
@@ -33,6 +47,32 @@
   let status = $state<string | null>(null);
   let busy = $state(false);
 
+  let dohMode = $state<SecureDnsMode>("secure");
+  let dohProvider = $state("cloudflare");
+  let dohCustomUrl = $state("");
+  let proxyMode = $state<ProxyMode>("system");
+  let proxyServer = $state("");
+  let proxyBypassList = $state("localhost;127.0.0.1;::1;*.local;tauri.localhost");
+  let networkDirty = $state(false);
+  let lastSyncedNetworkKey = "";
+
+  $effect(() => {
+    const net = snapshot.network_settings;
+    if (!net) {
+      return;
+    }
+    const key = JSON.stringify(net);
+    if (!networkDirty && key !== lastSyncedNetworkKey) {
+      lastSyncedNetworkKey = key;
+      dohMode = net.doh_mode;
+      dohProvider = net.doh_mode === "automatic" ? "automatic" : net.doh_provider;
+      dohCustomUrl = net.doh_custom_url;
+      proxyMode = net.proxy_mode;
+      proxyServer = net.proxy_server;
+      proxyBypassList = net.proxy_bypass_list;
+    }
+  });
+
   $effect(() => {
     void api
       .detectImportableBrowsers()
@@ -47,6 +87,44 @@
       })
       .catch(() => {});
   });
+
+  let activeDohChoice = $derived(dohMode === "automatic" ? "automatic" : dohProvider);
+  let needsRestartBanner = $derived(networkDirty || snapshot.network_restart_required);
+
+  function buildNetworkPayload(): NetworkSettings {
+    return {
+      doh_mode: dohMode,
+      doh_provider: dohProvider === "automatic" ? "cloudflare" : dohProvider,
+      doh_custom_url: dohCustomUrl.trim(),
+      proxy_mode: proxyMode,
+      proxy_server: proxyServer.trim(),
+      proxy_bypass_list: proxyBypassList.trim(),
+    };
+  }
+
+  async function saveNetworkSettings(andRestart: boolean): Promise<void> {
+    busy = true;
+    status = null;
+    try {
+      const payload = buildNetworkPayload();
+      await api.updateBrowserSettings({
+        windowId: snapshot.window_id,
+        networkSettings: payload,
+      });
+      networkDirty = false;
+      lastSyncedNetworkKey = JSON.stringify(payload);
+      if (andRestart && api.relaunchBrowser) {
+        status = "Saving tabs and restarting BeyondCraft with updated network settings...";
+        await api.relaunchBrowser();
+      } else {
+        status = "Network & Privacy settings saved. Click Save & Restart BeyondCraft to apply.";
+      }
+    } catch (err) {
+      status = `Network settings error: ${String(err)}`;
+    } finally {
+      busy = false;
+    }
+  }
 
   async function handleImport(path: string): Promise<void> {
     busy = true;
@@ -67,7 +145,7 @@
     <div>
       <h1 class="text-base font-semibold">BeyondCraft Settings</h1>
       <p class="mt-0.5 text-xs text-sc-fg-muted">
-        Appearance synced with StanCraft Suite, search engine, Beyonder Shield filters, and Chrome/Edge importer.
+        Appearance synced with StanCraft Suite, Network &amp; Secure DNS, search engine, Beyonder Shield filters, and Chrome/Edge importer.
       </p>
     </div>
 
@@ -76,6 +154,173 @@
         {status}
       </div>
     {/if}
+
+    <!-- Network & Privacy (Secure DNS + Per-Browser Proxy) -->
+    <Card class="space-y-4 p-4">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <Globe class="h-4 w-4 text-sc-ok" />
+          <div>
+            <div class="text-xs font-semibold">Network &amp; Privacy (Secure DNS &amp; Per-Browser Proxy)</div>
+            <div class="text-2xs text-sc-fg-muted">
+              Standard Chromium DNS-over-HTTPS (RFC 8484) and optional per-browser SOCKS5/HTTPS proxy.
+            </div>
+          </div>
+        </div>
+        <Badge tone={dohMode === "secure" ? "ok" : "neutral"}>
+          {dohMode === "secure"
+            ? `DoH: ${dohProvider.toUpperCase()}`
+            : "DNS: System"}
+          {proxyMode === "manual" ? " · Proxy Active" : ""}
+        </Badge>
+      </div>
+
+      <!-- Secure DNS (DoH) -->
+      <div class="space-y-2 border-t border-sc-border pt-3">
+        <div class="text-xs font-medium">Encrypted DNS (Secure DNS / DoH)</div>
+        <div class="text-2xs text-sc-fg-muted">
+          Encrypts DNS lookups directly inside BeyondCraft without VPN slowdown. Resolves ISP DNS blocks while keeping full native speed.
+        </div>
+        <div class="flex flex-wrap gap-2 pt-1">
+          {#each DOH_OPTIONS as opt (opt.id)}
+            <button
+              type="button"
+              onclick={() => {
+                dohMode = opt.mode;
+                dohProvider = opt.id;
+                networkDirty = true;
+              }}
+              class={`rounded border px-3 py-1.5 text-xs transition-colors ${
+                activeDohChoice === opt.id
+                  ? "border-sc-accent-bg bg-sc-accent-bg font-medium text-sc-accent-fg"
+                  : "border-sc-border bg-sc-bg text-sc-fg-secondary hover:border-sc-border-strong"
+              }`}
+            >
+              {opt.label}
+            </button>
+          {/each}
+        </div>
+
+        {#if activeDohChoice === "custom"}
+          <div class="pt-1">
+            <label for="doh-custom-url" class="mb-1 block text-2xs text-sc-fg-secondary">
+              Custom DoH HTTPS Endpoint
+            </label>
+            <Input
+              id="doh-custom-url"
+              placeholder="https://dns.example.com/dns-query"
+              bind:value={dohCustomUrl}
+              oninput={() => {
+                networkDirty = true;
+              }}
+            />
+          </div>
+        {/if}
+      </div>
+
+      <!-- Per-Browser Custom Proxy -->
+      <div class="space-y-2.5 border-t border-sc-border pt-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div class="text-xs font-medium">Per-Browser Proxy (Optional)</div>
+            <div class="text-2xs text-sc-fg-muted">
+              Routes only BeyondCraft traffic through your own SOCKS5/HTTPS/HTTP proxy (Windows system network stays untouched).
+            </div>
+          </div>
+          <div class="flex gap-1.5">
+            <button
+              type="button"
+              onclick={() => {
+                proxyMode = "system";
+                networkDirty = true;
+              }}
+              class={`rounded border px-2.5 py-1 text-2xs transition-colors ${
+                proxyMode === "system"
+                  ? "border-sc-accent-bg bg-sc-accent-bg font-medium text-sc-accent-fg"
+                  : "border-sc-border bg-sc-bg text-sc-fg-secondary hover:border-sc-border-strong"
+              }`}
+            >
+              Direct (System)
+            </button>
+            <button
+              type="button"
+              onclick={() => {
+                proxyMode = "manual";
+                networkDirty = true;
+              }}
+              class={`rounded border px-2.5 py-1 text-2xs transition-colors ${
+                proxyMode === "manual"
+                  ? "border-sc-accent-bg bg-sc-accent-bg font-medium text-sc-accent-fg"
+                  : "border-sc-border bg-sc-bg text-sc-fg-secondary hover:border-sc-border-strong"
+              }`}
+            >
+              Manual Proxy
+            </button>
+          </div>
+        </div>
+
+        {#if proxyMode === "manual"}
+          <div class="grid gap-2.5 pt-1 sm:grid-cols-2">
+            <div>
+              <label for="proxy-server-input" class="mb-1 block text-2xs text-sc-fg-secondary">
+                Proxy Server (socks5://, https://, or http://)
+              </label>
+              <Input
+                id="proxy-server-input"
+                placeholder="socks5://127.0.0.1:1080"
+                bind:value={proxyServer}
+                oninput={() => {
+                  networkDirty = true;
+                }}
+              />
+            </div>
+            <div>
+              <label for="proxy-bypass-input" class="mb-1 block text-2xs text-sc-fg-secondary">
+                Bypass List (semicolon-separated)
+              </label>
+              <Input
+                id="proxy-bypass-input"
+                placeholder="localhost;127.0.0.1;::1;*.local;tauri.localhost"
+                bind:value={proxyBypassList}
+                oninput={() => {
+                  networkDirty = true;
+                }}
+              />
+            </div>
+          </div>
+        {/if}
+      </div>
+
+      <!-- Save & 1-Click Relaunch Action Bar -->
+      <div class="flex flex-wrap items-center justify-between gap-2 border-t border-sc-border pt-3">
+        <div class="font-mono text-2xs text-sc-fg-muted">
+          {#if needsRestartBanner}
+            Pending network change: relaunch BeyondCraft (tabs are preserved) to activate WebView2 DNS/Proxy.
+          {:else}
+            Active profile syncs Secure DNS automatically on startup.
+          {/if}
+        </div>
+        <div class="flex items-center gap-2">
+          <Button
+            variant="secondary"
+            size="xs"
+            disabled={busy}
+            onclick={() => void saveNetworkSettings(false)}
+          >
+            Save Only
+          </Button>
+          <Button
+            variant="primary"
+            size="xs"
+            disabled={busy}
+            onclick={() => void saveNetworkSettings(true)}
+          >
+            <RotateCcw class="h-3 w-3" />
+            <span>Save &amp; Restart BeyondCraft</span>
+          </Button>
+        </div>
+      </div>
+    </Card>
 
     <!-- Appearance & Layout -->
     <Card class="space-y-4 p-4">
@@ -118,8 +363,8 @@
     <!-- Search & Omnibox -->
     <Card class="space-y-4 p-4">
       <div class="flex items-center justify-between">
-        <div class="text-xs font-semibold">Search Engine &amp; Omnibox</div>
-        <Badge tone="ok">Active: {searchEngineLabel(snapshot.default_search_engine)}</Badge>
+        <div class="text-xs font-semibold">Search Engine &amp; Browser Integrity</div>
+        <Badge tone="ok">Clean Desktop Mode · {searchEngineLabel(snapshot.default_search_engine)}</Badge>
       </div>
       <div class="flex flex-wrap gap-2">
         {#each SEARCH_ENGINES as eng (eng.id)}
@@ -146,10 +391,10 @@
       <div class="flex items-center justify-between border-t border-sc-border pt-3">
         <div>
           <div class="text-xs font-medium">
-            Live {searchEngineLabel(snapshot.default_search_engine)} Autocomplete Suggestions
+            Remote {searchEngineLabel(snapshot.default_search_engine)} Autocomplete Suggestions
           </div>
           <div class="text-2xs text-sc-fg-muted">
-            Fetches search suggestions from your selected search engine. Disable for local-only omnibox privacy.
+            Off by default to prevent non-browser suggest pings from triggering Google reCAPTCHA. Local history, bookmarks, and open-tab suggestions always stay instant.
           </div>
         </div>
         <Toggle
@@ -159,7 +404,7 @@
               windowId: snapshot.window_id,
               googleSuggestEnabled: val,
             })}
-          label="Live Search Autocomplete Suggestions"
+          label="Remote Search Autocomplete Suggestions"
         />
       </div>
     </Card>

@@ -69,6 +69,19 @@ export interface BrowserMemorySnapshot {
   governor_active: boolean;
 }
 
+export type SecureDnsMode = "secure" | "automatic" | "off";
+
+export type ProxyMode = "system" | "manual";
+
+export interface NetworkSettings {
+  doh_mode: SecureDnsMode;
+  doh_provider: string;
+  doh_custom_url: string;
+  proxy_mode: ProxyMode;
+  proxy_server: string;
+  proxy_bypass_list: string;
+}
+
 export interface BrowserWindowSnapshot {
   window_id: string;
   active_tab_id: string | null;
@@ -93,6 +106,8 @@ export interface BrowserWindowSnapshot {
   eco_mode: boolean;
   max_tabs_per_window: number;
   max_ram_budget_mb: number;
+  network_settings: NetworkSettings;
+  network_restart_required: boolean;
   notice: string | null;
 }
 

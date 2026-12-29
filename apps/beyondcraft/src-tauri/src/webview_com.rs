@@ -1,6 +1,7 @@
 // File: apps/beyondcraft/src-tauri/src/webview_com.rs
 
 use crate::extensions::{build_injected_userscript_js, parse_userscript_header, url_matches_userscript};
+use crate::network::{build_proxy_browser_args, NetworkSettings};
 use crate::state::{BrowserState, OverlayKind};
 use crate::storage::DownloadRecord;
 use chrono::Utc;
@@ -18,9 +19,9 @@ pub const CLEAN_CHROMIUM_USER_AGENT: &str =
 /// full V8 bytecode cache, full multi-threaded hardware GPU rasterization & smooth scrolling,
 /// persistent GPU shader disk cache (zero shader-compile micro-stutters), bounded GPU tile pool
 /// (96 MB) & V8 old-space ceiling (384 MB), 2-renderer isolation (keeps Svelte 5 Chrome UI locked
-/// at 60-144 FPS even when heavy streaming/JS pages load), lean media/disk caches, and stripping
-/// 20+ Edge/Chromium telemetry, sync, prerender, and bloat subsystems.
-pub const TURBO_LITE_ADDITIONAL_ARGS: &str = r#"--enable-gpu-rasterization --enable-smooth-scrolling --force-gpu-mem-available-mb=96 --process-per-site --renderer-process-limit=2 --js-flags="--max-old-space-size=384" --v8-cache-options=code --disk-cache-size=50331648 --media-cache-size=16777216 --disable-site-isolation-trials --enable-aggressive-domstorage-flushing --gpu-program-cache-size-kb=4096 --disable-crash-reporter --disable-breakpad --disable-background-networking --disable-component-update --disable-domain-reliability --disable-sync --no-pings --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,msEdgeSidebarV2,OptimizationHints,Translate,MediaRouter,CalculateNativeWinOcclusion,Prerender2,BackForwardCache,AutofillServerCommunication,HeavyAdPrivacyMitigations,InterestFeedContentSuggestions,LensStandalone,MetricsReporting,PasswordLeakDetection,PreloadMediaEngagementData,PrivacySandboxAdsAPIsOverride,SparseProfileCache,SubresourceWebBundles"#;
+/// at 60-144 FPS even when heavy streaming/JS pages load), Private State Tokens preserved for
+/// seamless Cloudflare/anti-bot compatibility, lean media/disk caches, and stripping Edge bloat.
+pub const TURBO_LITE_ADDITIONAL_ARGS: &str = r#"--enable-gpu-rasterization --enable-smooth-scrolling --force-gpu-mem-available-mb=96 --process-per-site --renderer-process-limit=2 --js-flags="--max-old-space-size=384" --v8-cache-options=code --disk-cache-size=50331648 --media-cache-size=16777216 --disable-site-isolation-trials --enable-aggressive-domstorage-flushing --gpu-program-cache-size-kb=4096 --disable-crash-reporter --disable-breakpad --disable-background-networking --disable-component-update --disable-domain-reliability --disable-sync --no-pings --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,msEdgeSidebarV2,OptimizationHints,Translate,MediaRouter,CalculateNativeWinOcclusion,Prerender2,BackForwardCache,AutofillServerCommunication,HeavyAdPrivacyMitigations,InterestFeedContentSuggestions,LensStandalone,MetricsReporting,PasswordLeakDetection,PreloadMediaEngagementData,SparseProfileCache,SubresourceWebBundles"#;
 
 pub const ULTRA_LITE_ADDITIONAL_ARGS: &str = r#"--enable-low-end-device-mode --force-gpu-mem-available-mb=16 --num-raster-threads=1 --process-per-site --renderer-process-limit=1 --js-flags="--lite-mode --max-old-space-size=64 --max-semi-space-size=2" --v8-cache-options=none --disk-cache-size=33554432 --media-cache-size=16777216 --disable-site-isolation-trials --enable-aggressive-domstorage-flushing --disable-gpu-shader-disk-cache --gpu-program-cache-size-kb=1024 --disable-crash-reporter --disable-breakpad --disable-background-networking --disable-component-update --disable-domain-reliability --disable-sync --no-pings --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,msEdgeSidebarV2,OptimizationHints,Translate,MediaRouter,CalculateNativeWinOcclusion,Prerender2,BackForwardCache,AutofillServerCommunication,HeavyAdPrivacyMitigations,InterestFeedContentSuggestions,LensStandalone,MetricsReporting,PasswordLeakDetection,PreloadMediaEngagementData,PrivacySandboxAdsAPIsOverride,SparseProfileCache,SubresourceWebBundles"#;
 
@@ -146,14 +147,33 @@ pub fn build_canonical_env_spec_for_profile(
     incognito: bool,
     profile: MemoryProfile,
 ) -> WebViewEnvSpec {
-    let additional_browser_args = match profile {
+    build_canonical_env_spec_with_network(
+        profile_dir,
+        incognito,
+        profile,
+        &NetworkSettings::default(),
+    )
+}
+
+pub fn build_canonical_env_spec_with_network(
+    profile_dir: &Path,
+    incognito: bool,
+    profile: MemoryProfile,
+    network: &NetworkSettings,
+) -> WebViewEnvSpec {
+    let base_args = match profile {
         MemoryProfile::TurboLite => TURBO_LITE_ADDITIONAL_ARGS,
         MemoryProfile::UltraLite => ULTRA_LITE_ADDITIONAL_ARGS,
         MemoryProfile::EcoCpu => ECO_CPU_ADDITIONAL_ARGS,
         MemoryProfile::Balanced => BALANCED_ADDITIONAL_ARGS,
         MemoryProfile::Performance => PERFORMANCE_ADDITIONAL_ARGS,
-    }
-    .to_string();
+    };
+    let proxy_args = build_proxy_browser_args(network);
+    let additional_browser_args = if proxy_args.is_empty() {
+        base_args.to_string()
+    } else {
+        format!("{base_args} {proxy_args}")
+    };
     WebViewEnvSpec {
         data_directory: profile_dir.join("webview2"),
         browser_extensions_enabled: true,
@@ -185,105 +205,91 @@ pub fn configure_webview_builder<R: Runtime>(
     builder
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum BridgeMessage {
-    Shortcut(String),
-    UserscriptKvSet {
-        script_id: String,
-        key: String,
-        value: String,
-    },
-    UserscriptKvDelete {
-        script_id: String,
-        key: String,
-    },
+/// Maps Win32 virtual key + modifier state from `ICoreWebView2Controller::add_AcceleratorKeyPressed`
+/// into a BeyondCraft shortcut action, completely eliminating injected JS key bridges on web pages.
+pub fn map_accelerator_to_action(vk: u32, ctrl: bool, shift: bool, alt: bool) -> Option<String> {
+    if ctrl && !alt {
+        if !shift {
+            match vk {
+                0x54 => return Some("new_tab".to_string()),             // T
+                0x57 => return Some("close_tab".to_string()),           // W
+                0x4C => return Some("focus_omnibox".to_string()),       // L
+                0x4B => return Some("open_command_palette".to_string()),// K
+                0x4E => return Some("new_window".to_string()),          // N
+                0x44 => return Some("bookmark_page".to_string()),       // D
+                0x48 => return Some("open_history".to_string()),        // H
+                0x4A => return Some("open_downloads".to_string()),      // J
+                0x46 => return Some("open_find".to_string()),           // F
+                0x52 => return Some("reload".to_string()),              // R
+                0xBB | 0x6B => return Some("zoom_in".to_string()),      // = / Numpad +
+                0xBD | 0x6D => return Some("zoom_out".to_string()),     // - / Numpad -
+                0x30 | 0x60 => return Some("zoom_reset".to_string()),   // 0
+                0x09 => return Some("next_tab".to_string()),            // Tab
+                0x31..=0x39 => {
+                    let digit = (vk - 0x30) as u8;
+                    return Some(format!("switch_tab_{digit}"));
+                }
+                _ => {}
+            }
+        } else {
+            match vk {
+                0x54 => return Some("reopen_tab".to_string()),          // Ctrl+Shift+T
+                0x4E => return Some("new_incognito".to_string()),       // Ctrl+Shift+N
+                0x49 => return Some("devtools".to_string()),            // Ctrl+Shift+I
+                0x09 => return Some("prev_tab".to_string()),            // Ctrl+Shift+Tab
+                0xBB => return Some("zoom_in".to_string()),             // Ctrl+Shift+= (+)
+                _ => {}
+            }
+        }
+    }
+    if alt && !ctrl && !shift {
+        match vk {
+            0x25 => return Some("go_back".to_string()),                 // Alt+Left
+            0x27 => return Some("go_forward".to_string()),              // Alt+Right
+            _ => {}
+        }
+    }
+    if !ctrl && !alt && !shift {
+        match vk {
+            0x74 => return Some("reload".to_string()),                  // F5
+            0x7B => return Some("devtools".to_string()),                // F12
+            _ => {}
+        }
+    }
+    None
 }
 
-pub fn validate_bridge_message(raw: &str, expected_token: &str) -> Option<BridgeMessage> {
-    if expected_token.is_empty() {
-        return None;
+/// Fast-path exemption for standard verification/authentication endpoints so Beyonder Shield
+/// never accidentally blocks Cloudflare Turnstile, reCAPTCHA, hCaptcha, or Google login handshakes.
+pub fn is_verification_or_auth_url(raw_url: &str) -> bool {
+    let lower = raw_url.to_ascii_lowercase();
+    if lower.contains("/cdn-cgi/challenge-platform/")
+        || lower.contains("/cdn-cgi/turnstile/")
+        || lower.contains("/recaptcha/")
+    {
+        return true;
     }
-    let msg: serde_json::Value = serde_json::from_str(raw).ok()?;
-    let token = msg.get("token")?.as_str()?;
-    if token.len() != expected_token.len() {
-        return None;
-    }
-    let mut diff = 0u8;
-    for (a, b) in token.bytes().zip(expected_token.bytes()) {
-        diff |= a ^ b;
-    }
-    if diff != 0 {
-        return None;
-    }
-
-    match msg.get("type")?.as_str()? {
-        "shortcut" => Some(BridgeMessage::Shortcut(
-            msg.get("action")?.as_str()?.to_string(),
-        )),
-        "userscript_kv_set" => Some(BridgeMessage::UserscriptKvSet {
-            script_id: msg.get("script_id")?.as_str()?.to_string(),
-            key: msg.get("key")?.as_str()?.to_string(),
-            value: msg.get("value")?.as_str()?.to_string(),
-        }),
-        "userscript_kv_delete" => Some(BridgeMessage::UserscriptKvDelete {
-            script_id: msg.get("script_id")?.as_str()?.to_string(),
-            key: msg.get("key")?.as_str()?.to_string(),
-        }),
-        _ => None,
-    }
+    let Some(host) = extract_url_host(raw_url) else {
+        return false;
+    };
+    host == "challenges.cloudflare.com"
+        || host == "recaptcha.net"
+        || host.ends_with(".recaptcha.net")
+        || host == "hcaptcha.com"
+        || host.ends_with(".hcaptcha.com")
+        || host == "accounts.google.com"
 }
 
-#[cfg(windows)]
-fn build_key_bridge_init_script(bridge_token: &str) -> String {
-    let token_json = serde_json::to_string(bridge_token).unwrap_or_else(|_| "\"\"".to_string());
-    format!(
-        r#"
-(function() {{
-  if (window.__beyondcraftKeyBridgeInstalled) return;
-  window.__beyondcraftKeyBridgeInstalled = true;
-  const __bcBridgeToken = {token_json};
-  window.addEventListener("keydown", function(e) {{
-    if (!e.isTrusted) return;
-    const key = e.key;
-    const lower = (key || "").toLowerCase();
-    const ctrl = e.ctrlKey && !e.altKey;
-    let action = null;
-    if (ctrl && !e.shiftKey && lower === "t") action = "new_tab";
-    else if (ctrl && !e.shiftKey && lower === "w") action = "close_tab";
-    else if (ctrl && e.shiftKey && lower === "t") action = "reopen_tab";
-    else if (ctrl && !e.shiftKey && lower === "l") action = "focus_omnibox";
-    else if (ctrl && !e.shiftKey && lower === "k") action = "open_command_palette";
-    else if (ctrl && !e.shiftKey && lower === "n") action = "new_window";
-    else if (ctrl && e.shiftKey && lower === "n") action = "new_incognito";
-    else if (ctrl && !e.shiftKey && lower === "d") action = "bookmark_page";
-    else if (ctrl && !e.shiftKey && lower === "h") action = "open_history";
-    else if (ctrl && !e.shiftKey && lower === "j") action = "open_downloads";
-    else if (ctrl && !e.shiftKey && lower === "f") action = "open_find";
-    else if (ctrl && !e.shiftKey && lower === "r") action = "reload";
-    else if (ctrl && (key === "=" || key === "+")) action = "zoom_in";
-    else if (ctrl && key === "-") action = "zoom_out";
-    else if (ctrl && key === "0") action = "zoom_reset";
-    else if (ctrl && key === "Tab") action = e.shiftKey ? "prev_tab" : "next_tab";
-    else if (ctrl && !e.shiftKey && key >= "1" && key <= "9") action = "switch_tab_" + key;
-    else if (key === "F5") action = "reload";
-    else if (key === "F12" || (ctrl && e.shiftKey && lower === "i")) action = "devtools";
-    else if (e.altKey && key === "ArrowLeft") action = "go_back";
-    else if (e.altKey && key === "ArrowRight") action = "go_forward";
+/// Removes WebView2's dead `window.chrome.webview` stub property on non-internal origins
+/// (where `IsWebMessageEnabled(false)` is already active) so `window.chrome` matches
+/// standard desktop Chromium (`["loadTimes", "csi", "app"]`) across documents and iframes.
+const EXTERNAL_WEBVIEW_STUB_CLEANUP_JS: &str = r#"(function(){var h=location.hostname;if(h==="tauri.localhost"||h==="localhost")return;try{if(window.chrome&&"webview"in window.chrome){delete window.chrome.webview;}}catch(_){}})();"#;
 
-    if (action) {{
-      e.preventDefault();
-      try {{
-        window.chrome?.webview?.postMessage(JSON.stringify({{
-          type: "shortcut",
-          token: __bcBridgeToken,
-          action: action
-        }}));
-      }} catch (_) {{}}
-    }}
-  }}, true);
-}})();
-"#
-    )
+fn is_internal_app_shell_url(url: &str) -> bool {
+    url.starts_with("http://tauri.localhost")
+        || url.starts_with("https://tauri.localhost")
+        || url.starts_with("http://localhost:1421")
+        || url.starts_with("beyondcraft://")
 }
 
 #[cfg(windows)]
@@ -923,6 +929,74 @@ fn handle_webview_shortcut(
     }
 }
 
+/// Attaches native Win32/COM `AcceleratorKeyPressed` shortcuts directly on a WebView2 controller
+/// (for ChromeTop / Sidebar surfaces) with zero injected JavaScript.
+#[cfg(windows)]
+pub fn attach_chrome_accelerator_hook(
+    webview: &Webview,
+    state: Arc<BrowserState>,
+    app: AppHandle,
+    window_id: String,
+) {
+    use webview2_com::AcceleratorKeyPressedEventHandler;
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN,
+    };
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT,
+    };
+
+    let _ = webview.with_webview(move |platform_wv| unsafe {
+        let controller = platform_wv.controller();
+        let mut token = 0i64;
+        let handler = AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args_opt| {
+            let Some(args) = args_opt else {
+                return Ok(());
+            };
+            let mut kind = COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN;
+            if args.KeyEventKind(&mut kind).is_err()
+                || (kind != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN
+                    && kind != COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN)
+            {
+                return Ok(());
+            }
+            let mut vk = 0u32;
+            if args.VirtualKey(&mut vk).is_err() {
+                return Ok(());
+            }
+            let ctrl = (GetKeyState(i32::from(VK_CONTROL.0)) as u16 & 0x8000) != 0;
+            let shift = (GetKeyState(i32::from(VK_SHIFT.0)) as u16 & 0x8000) != 0;
+            let alt = (GetKeyState(i32::from(VK_MENU.0)) as u16 & 0x8000) != 0;
+            if let Some(action) = map_accelerator_to_action(vk, ctrl, shift, alt) {
+                let _ = args.SetHandled(true);
+                let tid = state
+                    .windows
+                    .lock()
+                    .ok()
+                    .and_then(|w| w.get(&window_id).and_then(|win| win.active_tab_id.clone()))
+                    .unwrap_or_default();
+                let st_spawn = Arc::clone(&state);
+                let app_spawn = app.clone();
+                let wid_spawn = window_id.clone();
+                tauri::async_runtime::spawn(async move {
+                    handle_webview_shortcut(&st_spawn, &app_spawn, &wid_spawn, &tid, &action);
+                });
+            }
+            Ok(())
+        }));
+        let _ = controller.add_AcceleratorKeyPressed(&handler, &mut token);
+    });
+}
+
+#[cfg(not(windows))]
+pub fn attach_chrome_accelerator_hook(
+    _webview: &Webview,
+    _state: Arc<BrowserState>,
+    _app: AppHandle,
+    _window_id: String,
+) {
+}
+
 #[cfg(windows)]
 pub fn attach_tab_com_hooks(
     webview: &Webview,
@@ -930,25 +1004,30 @@ pub fn attach_tab_com_hooks(
     app: AppHandle,
     window_id: String,
     tab_id: String,
+    deferred_external_url: Option<String>,
 ) {
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
     use webview2_com::Microsoft::Web::WebView2::Win32::{
         ICoreWebView2_15, ICoreWebView2_2, ICoreWebView2_4, ICoreWebView2_8,
         COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED, COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED,
+        COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN,
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
     };
     use webview2_com::{
-        take_pwstr, AddScriptToExecuteOnDocumentCreatedCompletedHandler,
-        BytesReceivedChangedEventHandler, DocumentTitleChangedEventHandler,
-        DownloadStartingEventHandler, ExecuteScriptCompletedHandler, FaviconChangedEventHandler,
-        HistoryChangedEventHandler, IsDocumentPlayingAudioChangedEventHandler,
-        IsMutedChangedEventHandler, NavigationCompletedEventHandler,
-        NavigationStartingEventHandler, NewWindowRequestedEventHandler, SourceChangedEventHandler,
-        StateChangedEventHandler, WebMessageReceivedEventHandler,
+        take_pwstr, AcceleratorKeyPressedEventHandler,
+        AddScriptToExecuteOnDocumentCreatedCompletedHandler, BytesReceivedChangedEventHandler,
+        DocumentTitleChangedEventHandler, DownloadStartingEventHandler,
+        ExecuteScriptCompletedHandler, FaviconChangedEventHandler, HistoryChangedEventHandler,
+        IsDocumentPlayingAudioChangedEventHandler, IsMutedChangedEventHandler,
+        NavigationCompletedEventHandler, NavigationStartingEventHandler,
+        NewWindowRequestedEventHandler, SourceChangedEventHandler, StateChangedEventHandler,
         WebResourceRequestedEventHandler,
     };
     use windows::core::{Interface, BOOL, HSTRING, PCWSTR, PWSTR};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT,
+    };
 
     let _ = webview.with_webview(move |platform_wv| unsafe {
         let controller = platform_wv.controller();
@@ -956,9 +1035,22 @@ pub fn attach_tab_com_hooks(
             return;
         };
 
-        // 0. Strip swipe-screenshot history bitmaps & status-bar overhead
+        let initial_url = deferred_external_url.clone().unwrap_or_else(|| {
+            state
+                .tabs
+                .lock()
+                .ok()
+                .and_then(|m| m.get(&tab_id).map(|t| t.snapshot.url.clone()))
+                .unwrap_or_default()
+        });
+        let initial_internal = is_internal_app_shell_url(&initial_url);
+
+        // 0. Strip swipe-screenshot bitmaps & status bar; disable embedded WebMessage/HostObjects
+        //    on external web pages so `window.chrome.webview` is disabled and cleaned up cleanly.
         if let Ok(settings) = core.Settings() {
             let _ = settings.SetIsStatusBarEnabled(false);
+            let _ = settings.SetAreHostObjectsAllowed(false);
+            let _ = settings.SetIsWebMessageEnabled(initial_internal);
             if let Ok(s6) = settings
                 .cast::<webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings6>()
             {
@@ -966,22 +1058,56 @@ pub fn attach_tab_com_hooks(
             }
         }
 
-        // 1. Authenticated key-bridge init script on every document created
-        let script_h = HSTRING::from(build_key_bridge_init_script(&state.bridge_token));
-        let init_handler =
-            AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(|_, _| Ok(())));
-        let _ = core.AddScriptToExecuteOnDocumentCreated(&script_h, &init_handler);
+        // 1. Native COM AcceleratorKeyPressed -> zero injected JS on web documents & iframes!
+        {
+            let st = Arc::clone(&state);
+            let app_c = app.clone();
+            let wid = window_id.clone();
+            let tid = tab_id.clone();
+            let mut token = 0i64;
+            let handler = AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args_opt| {
+                let Some(args) = args_opt else {
+                    return Ok(());
+                };
+                let mut kind = COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN;
+                if args.KeyEventKind(&mut kind).is_err()
+                    || (kind != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN
+                        && kind != COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN)
+                {
+                    return Ok(());
+                }
+                let mut vk = 0u32;
+                if args.VirtualKey(&mut vk).is_err() {
+                    return Ok(());
+                }
+                let ctrl = (GetKeyState(i32::from(VK_CONTROL.0)) as u16 & 0x8000) != 0;
+                let shift = (GetKeyState(i32::from(VK_SHIFT.0)) as u16 & 0x8000) != 0;
+                let alt = (GetKeyState(i32::from(VK_MENU.0)) as u16 & 0x8000) != 0;
+                if let Some(action) = map_accelerator_to_action(vk, ctrl, shift, alt) {
+                    let _ = args.SetHandled(true);
+                    let st_spawn = Arc::clone(&st);
+                    let app_spawn = app_c.clone();
+                    let wid_spawn = wid.clone();
+                    let tid_spawn = tid.clone();
+                    tauri::async_runtime::spawn(async move {
+                        handle_webview_shortcut(
+                            &st_spawn,
+                            &app_spawn,
+                            &wid_spawn,
+                            &tid_spawn,
+                            &action,
+                        );
+                    });
+                }
+                Ok(())
+            }));
+            let _ = controller.add_AcceleratorKeyPressed(&handler, &mut token);
+        }
 
         // Lock-free per-tab URL mirror so high-frequency WebResourceRequested callbacks
         // never contend on the global `state.tabs` mutex during heavy page loads.
-        let tab_source_url: Arc<std::sync::RwLock<String>> = Arc::new(std::sync::RwLock::new(
-            state
-                .tabs
-                .lock()
-                .ok()
-                .and_then(|m| m.get(&tab_id).map(|t| t.snapshot.url.clone()))
-                .unwrap_or_default(),
-        ));
+        let tab_source_url: Arc<std::sync::RwLock<String>> =
+            Arc::new(std::sync::RwLock::new(initial_url));
 
         // 2. WebResourceRequested -> Beyonder Shield Network Blocker (HTTP/HTTPS only to skip data:/blob:/about: COM IPC)
         let http_h = HSTRING::from("http://*");
@@ -1013,10 +1139,7 @@ pub fn attach_tab_com_hooks(
                     return Ok(());
                 }
                 let req_url = take_pwstr(uri_pw);
-                if req_url.starts_with("http://tauri.localhost")
-                    || req_url.starts_with("https://tauri.localhost")
-                    || req_url.starts_with("http://localhost:1421")
-                {
+                if is_internal_app_shell_url(&req_url) || is_verification_or_auth_url(&req_url) {
                     return Ok(());
                 }
                 let mut ctx = COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL;
@@ -1055,7 +1178,7 @@ pub fn attach_tab_com_hooks(
             let _ = core.add_WebResourceRequested(&handler, &mut token);
         }
 
-        // 3. NavigationStarting -> loading indicator + per-origin blocked_count reset
+        // 3. NavigationStarting -> toggle IsWebMessageEnabled cleanly + loading indicator + blocked_count reset
         {
             let st = Arc::clone(&state);
             let app_c = app.clone();
@@ -1063,12 +1186,19 @@ pub fn attach_tab_com_hooks(
             let tid = tab_id.clone();
             let src_url_mirror = Arc::clone(&tab_source_url);
             let mut token = 0i64;
-            let handler = NavigationStartingEventHandler::create(Box::new(move |_wv, args_opt| {
+            let handler = NavigationStartingEventHandler::create(Box::new(move |wv_opt, args_opt| {
                 if let Some(args) = args_opt {
                     let mut uri_pw = PWSTR::null();
                     if args.Uri(&mut uri_pw).is_ok() {
                         let uri = take_pwstr(uri_pw);
-                        if !uri.contains("tauri.localhost") && !uri.starts_with("http://localhost:1421") {
+                        let is_internal = is_internal_app_shell_url(&uri);
+                        if let Some(wv) = &wv_opt {
+                            if let Ok(settings) = wv.Settings() {
+                                let _ = settings.SetIsWebMessageEnabled(is_internal);
+                                let _ = settings.SetAreHostObjectsAllowed(false);
+                            }
+                        }
+                        if !is_internal {
                             if let Ok(mut guard) = src_url_mirror.write() {
                                 *guard = uri.clone();
                             }
@@ -1154,12 +1284,8 @@ pub fn attach_tab_com_hooks(
                             let parsed = parse_userscript_header(&script.source_code);
                             if url_matches_userscript(&parsed, &current_url) {
                                 let kv = st.db.get_userscript_kv(&script.id).unwrap_or_default();
-                                let wrapped = build_injected_userscript_js(
-                                    &script.id,
-                                    &parsed,
-                                    &kv,
-                                    &st.bridge_token,
-                                );
+                                let wrapped =
+                                    build_injected_userscript_js(&script.id, &parsed, &kv);
                                 let h = HSTRING::from(&wrapped);
                                 let cb = ExecuteScriptCompletedHandler::create(Box::new(|_, _| Ok(())));
                                 let _ = wv.ExecuteScript(&h, &cb);
@@ -1570,96 +1696,21 @@ pub fn attach_tab_com_hooks(
             let _ = core4.add_DownloadStarting(&handler, &mut token);
         }
 
-        // 11. WebMessageReceived -> Token-authenticated shortcut bridge + cached Userscript KV
-        {
-            let st = Arc::clone(&state);
-            let app_c = app.clone();
-            let wid = window_id.clone();
-            let tid = tab_id.clone();
-            let mut token = 0i64;
-            let handler = WebMessageReceivedEventHandler::create(Box::new(move |_, args_opt| {
-                if let Some(args) = args_opt {
-                    let mut raw_pw = PWSTR::null();
-                    if args.TryGetWebMessageAsString(&mut raw_pw).is_ok() {
-                        let raw = take_pwstr(raw_pw);
-                        let Some(msg) = validate_bridge_message(&raw, &st.bridge_token) else {
-                            return Ok(());
-                        };
-                        match msg {
-                            BridgeMessage::Shortcut(act) => {
-                                let st_spawn = Arc::clone(&st);
-                                let app_spawn = app_c.clone();
-                                let wid_spawn = wid.clone();
-                                let tid_spawn = tid.clone();
-                                tauri::async_runtime::spawn(async move {
-                                    handle_webview_shortcut(
-                                        &st_spawn,
-                                        &app_spawn,
-                                        &wid_spawn,
-                                        &tid_spawn,
-                                        &act,
-                                    );
-                                });
-                            }
-                            BridgeMessage::UserscriptKvSet {
-                                script_id,
-                                key,
-                                value,
-                            } => {
-                                let current_url = st
-                                    .tabs
-                                    .lock()
-                                    .ok()
-                                    .and_then(|m| m.get(&tid).map(|t| t.snapshot.url.clone()))
-                                    .unwrap_or_default();
-                                let allowed = st
-                                    .enabled_userscripts
-                                    .read()
-                                    .ok()
-                                    .and_then(|list| list.iter().find(|s| s.id == script_id).cloned())
-                                    .map(|s| {
-                                        let parsed = parse_userscript_header(&s.source_code);
-                                        url_matches_userscript(&parsed, &current_url)
-                                    })
-                                    .unwrap_or(false);
-                                if allowed {
-                                    let st_bg = Arc::clone(&st);
-                                    tauri::async_runtime::spawn(async move {
-                                        let _ = st_bg.db.set_userscript_kv(&script_id, &key, &value);
-                                    });
-                                }
-                            }
-                            BridgeMessage::UserscriptKvDelete { script_id, key } => {
-                                let current_url = st
-                                    .tabs
-                                    .lock()
-                                    .ok()
-                                    .and_then(|m| m.get(&tid).map(|t| t.snapshot.url.clone()))
-                                    .unwrap_or_default();
-                                let allowed = st
-                                    .enabled_userscripts
-                                    .read()
-                                    .ok()
-                                    .and_then(|list| list.iter().find(|s| s.id == script_id).cloned())
-                                    .map(|s| {
-                                        let parsed = parse_userscript_header(&s.source_code);
-                                        url_matches_userscript(&parsed, &current_url)
-                                    })
-                                    .unwrap_or(false);
-                                if allowed {
-                                    let st_bg = Arc::clone(&st);
-                                    tauri::async_runtime::spawn(async move {
-                                        let _ = st_bg.db.delete_userscript_kv(&script_id, &key);
-                                    });
-                                }
-                            }
-                        }
-                    }
+        // 11. Register 1-line stub cleanup on external origins (deletes disabled `window.chrome.webview`
+        //     stub before page/iframe scripts run) and trigger deferred first external navigation cleanly
+        //     ONLY after all COM hooks (Beyonder Shield + accelerators + stub cleanup) are armed!
+        let cleanup_h = HSTRING::from(EXTERNAL_WEBVIEW_STUB_CLEANUP_JS);
+        let core_nav = core.clone();
+        let nav_after = deferred_external_url;
+        let cleanup_cb =
+            AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(move |_, _| {
+                if let Some(target_url) = &nav_after {
+                    let target_h = HSTRING::from(target_url);
+                    let _ = core_nav.Navigate(&target_h);
                 }
                 Ok(())
             }));
-            let _ = core.add_WebMessageReceived(&handler, &mut token);
-        }
+        let _ = core.AddScriptToExecuteOnDocumentCreated(&cleanup_h, &cleanup_cb);
 
         let _ = PCWSTR::null();
     });
@@ -1672,6 +1723,7 @@ pub fn attach_tab_com_hooks(
     _app: AppHandle,
     _window_id: String,
     _tab_id: String,
+    _deferred_external_url: Option<String>,
 ) {
 }
 
@@ -1706,12 +1758,28 @@ mod tests {
         assert!(top_spec.additional_browser_args.contains("--v8-cache-options=code"));
         assert!(top_spec.additional_browser_args.contains("--media-cache-size=16777216"));
         assert!(top_spec.additional_browser_args.contains("BackForwardCache"));
+        assert!(!top_spec.additional_browser_args.contains("PrivacySandboxAdsAPIsOverride"));
         assert!(!top_spec.additional_browser_args.contains("--disable-gpu-shader-disk-cache"));
         assert!(!top_spec.additional_browser_args.contains("--lite-mode"));
         assert!(!top_spec.additional_browser_args.contains("--disable-gpu "));
         assert!(!top_spec.additional_browser_args.contains("--enable-low-end-device-mode"));
         assert!(!top_spec.additional_browser_args.contains("--num-raster-threads=1"));
         assert!(!top_spec.additional_browser_args.contains("--enable-zero-copy"));
+
+        let manual_proxy = NetworkSettings {
+            proxy_mode: crate::network::ProxyMode::Manual,
+            proxy_server: "socks5://127.0.0.1:1080".to_string(),
+            ..Default::default()
+        };
+        let proxied = build_canonical_env_spec_with_network(
+            &profile_dir,
+            false,
+            MemoryProfile::TurboLite,
+            &manual_proxy,
+        );
+        assert!(proxied
+            .additional_browser_args
+            .contains(r#"--proxy-server="socks5://127.0.0.1:1080""#));
 
         let ultra = build_canonical_env_spec_for_profile(&profile_dir, false, MemoryProfile::UltraLite);
         assert!(ultra.additional_browser_args.contains("--force-gpu-mem-available-mb=16"));
@@ -1783,18 +1851,23 @@ mod tests {
     }
 
     #[test]
-    fn bridge_rejects_forged_unauthenticated_messages_and_accepts_valid_token() {
-        let secret = "session-secret-token-xyz";
-        let forged = r#"{"type":"shortcut","action":"new_window"}"#;
-        assert!(validate_bridge_message(forged, secret).is_none());
+    fn native_accelerators_and_verification_url_exemptions_work_accurately() {
+        assert_eq!(map_accelerator_to_action(0x54, true, false, false).as_deref(), Some("new_tab"));
+        assert_eq!(map_accelerator_to_action(0x54, true, true, false).as_deref(), Some("reopen_tab"));
+        assert_eq!(map_accelerator_to_action(0x4C, true, false, false).as_deref(), Some("focus_omnibox"));
+        assert_eq!(map_accelerator_to_action(0x4B, true, false, false).as_deref(), Some("open_command_palette"));
+        assert_eq!(map_accelerator_to_action(0x33, true, false, false).as_deref(), Some("switch_tab_3"));
+        assert_eq!(map_accelerator_to_action(0x74, false, false, false).as_deref(), Some("reload"));
+        assert_eq!(map_accelerator_to_action(0x7B, false, false, false).as_deref(), Some("devtools"));
+        assert_eq!(map_accelerator_to_action(0x25, false, false, true).as_deref(), Some("go_back"));
+        assert_eq!(map_accelerator_to_action(0x43, true, false, false), None); // Ctrl+C stays native copy
 
-        let wrong = r#"{"type":"shortcut","token":"wrong","action":"new_window"}"#;
-        assert!(validate_bridge_message(wrong, secret).is_none());
-
-        let valid = r#"{"type":"shortcut","token":"session-secret-token-xyz","action":"new_tab"}"#;
-        assert!(matches!(
-            validate_bridge_message(valid, secret),
-            Some(BridgeMessage::Shortcut(ref a)) if a == "new_tab"
-        ));
+        assert!(is_verification_or_auth_url("https://challenges.cloudflare.com/turnstile/v0/api.js"));
+        assert!(is_verification_or_auth_url("https://example.com/cdn-cgi/challenge-platform/h/b/orchestrate/chl_page/v1"));
+        assert!(is_verification_or_auth_url("https://www.google.com/recaptcha/api2/anchor"));
+        assert!(is_verification_or_auth_url("https://www.recaptcha.net/recaptcha/api.js"));
+        assert!(is_verification_or_auth_url("https://accounts.google.com/ServiceLogin"));
+        assert!(!is_verification_or_auth_url("https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js"));
+        assert!(!is_verification_or_auth_url("https://popads.net/pop.js"));
     }
 }

@@ -24,6 +24,7 @@ pub struct SingleInstanceMessage {
 pub struct LaunchArgs {
     pub profile_slug: String,
     pub incognito: bool,
+    pub wait_pid: Option<u32>,
     pub initial_urls: Vec<String>,
 }
 
@@ -50,6 +51,7 @@ pub fn validate_profile_slug(slug: &str) -> CoreResult<String> {
 pub fn parse_launch_args<I: IntoIterator<Item = String>>(args: I) -> CoreResult<LaunchArgs> {
     let mut profile_slug = "default".to_string();
     let mut incognito = false;
+    let mut wait_pid = None;
     let mut initial_urls = Vec::new();
 
     let mut iter = args.into_iter().skip(1);
@@ -62,6 +64,20 @@ pub fn parse_launch_args<I: IntoIterator<Item = String>>(args: I) -> CoreResult<
             }
         } else if let Some(val) = arg.strip_prefix("--profile=") {
             profile_slug = validate_profile_slug(val)?;
+        } else if arg == "--wait-pid" {
+            if let Some(val) = iter.next() {
+                if let Ok(pid) = val.trim().parse::<u32>() {
+                    if pid > 0 {
+                        wait_pid = Some(pid);
+                    }
+                }
+            }
+        } else if let Some(val) = arg.strip_prefix("--wait-pid=") {
+            if let Ok(pid) = val.trim().parse::<u32>() {
+                if pid > 0 {
+                    wait_pid = Some(pid);
+                }
+            }
         } else if !arg.starts_with('-') {
             initial_urls.push(arg);
         }
@@ -70,9 +86,34 @@ pub fn parse_launch_args<I: IntoIterator<Item = String>>(args: I) -> CoreResult<
     Ok(LaunchArgs {
         profile_slug,
         incognito,
+        wait_pid,
         initial_urls,
     })
 }
+
+/// Waits cleanly for a previous BeyondCraft instance PID to exit (releasing its Named Pipe,
+/// SQLite WAL, and WebView2 folder locks) before the relaunched instance acquires them.
+#[cfg(windows)]
+pub fn wait_for_process_exit(pid: u32, timeout_ms: u64) {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{
+        OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE,
+    };
+
+    if pid == 0 || pid == std::process::id() {
+        return;
+    }
+    unsafe {
+        if let Ok(handle) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
+            let clamped = timeout_ms.min(u32::MAX as u64) as u32;
+            let _ = WaitForSingleObject(handle, clamped);
+            let _ = CloseHandle(handle);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn wait_for_process_exit(_pid: u32, _timeout_ms: u64) {}
 
 pub fn pipe_name_for_profile(slug: &str) -> String {
     format!(r"\\.\pipe\beyondcraft-profile-{slug}")
@@ -269,6 +310,19 @@ mod tests {
         assert!(validate_profile_slug("../admin").is_err());
         assert!(validate_profile_slug("bad slug").is_err());
         assert!(validate_profile_slug("").is_err());
+
+        let parsed = parse_launch_args([
+            "beyondcraft.exe".to_string(),
+            "--profile".to_string(),
+            "work".to_string(),
+            "--wait-pid".to_string(),
+            "4242".to_string(),
+            "https://example.com".to_string(),
+        ])
+        .expect("parse args");
+        assert_eq!(parsed.profile_slug, "work");
+        assert_eq!(parsed.wait_pid, Some(4242));
+        assert_eq!(parsed.initial_urls, vec!["https://example.com"]);
     }
 
     #[tokio::test]

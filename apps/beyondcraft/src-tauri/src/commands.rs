@@ -13,6 +13,9 @@ use crate::importer::{
     detect_local_browsers, import_bookmarks_from_file, DetectedBrowserProfile, ImportSummary,
 };
 use crate::layout::{LayoutMode, LayoutRect, SidebarDrawer};
+use crate::network::{
+    sync_webview2_local_state_doh, validate_network_settings, NetworkSettings,
+};
 use crate::omnibox::{
     build_search_url, classify_input, fetch_search_suggestions, internal_page_title,
     search_engine_display_name, validate_internal_page, OmniboxAction, OmniboxSuggestion,
@@ -1219,6 +1222,8 @@ pub struct UpdateBrowserSettingsInput {
     #[serde(default)]
     pub max_ram_budget_mb: Option<u64>,
     #[serde(default)]
+    pub network_settings: Option<NetworkSettings>,
+    #[serde(default)]
     pub suite_config: Option<SuiteConfig>,
 }
 
@@ -1279,6 +1284,25 @@ pub fn update_browser_settings(
             .db
             .set_setting("max_ram_budget_mb", &clamped.to_string());
         let _ = enforce_process_tree_ram_cap(clamped);
+    }
+    if let Some(raw_net) = input.network_settings {
+        let validated = validate_network_settings(&raw_net).map_err(|e| e.to_string())?;
+        let changed = {
+            let mut cur = state.network_settings.write().expect("network");
+            let diff = *cur != validated;
+            *cur = validated.clone();
+            diff
+        };
+        if !state.is_incognito {
+            if let Ok(serialized) = serde_json::to_string(&validated) {
+                let _ = state.db.set_setting("network_settings", &serialized);
+            }
+        }
+        sync_webview2_local_state_doh(&state.env_spec.data_directory, &validated)
+            .map_err(|e| e.to_string())?;
+        if changed {
+            state.network_restart_required.store(true, Ordering::Relaxed);
+        }
     }
     if let Some(cfg) = input.suite_config {
         save_config(&state.paths.config_path, &cfg).map_err(|e| e.to_string())?;
@@ -1344,6 +1368,14 @@ pub async fn browser_window_close(
 ) -> Result<(), String> {
     state.close_browser_window(&app, &window_id);
     Ok(())
+}
+
+#[tauri::command]
+pub async fn relaunch_browser(
+    app: AppHandle,
+    state: State<'_, Arc<BrowserState>>,
+) -> Result<(), String> {
+    state.relaunch_profile(&app)
 }
 
 #[tauri::command]

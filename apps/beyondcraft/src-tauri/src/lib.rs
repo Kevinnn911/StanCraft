@@ -6,6 +6,7 @@ pub mod extensions;
 pub mod hibernation;
 pub mod importer;
 pub mod layout;
+pub mod network;
 pub mod omnibox;
 pub mod profiles;
 pub mod storage;
@@ -17,7 +18,8 @@ use crate::omnibox::{classify_input, OmniboxAction};
 #[cfg(windows)]
 use crate::profiles::{bind_primary_instance_pipe, serve_primary_instance_pipe};
 use crate::profiles::{
-    parse_launch_args, pipe_name_for_profile, send_single_instance_message, SingleInstanceMessage,
+    parse_launch_args, pipe_name_for_profile, send_single_instance_message, wait_for_process_exit,
+    SingleInstanceMessage,
 };
 use crate::state::BrowserState;
 use crate::webview_com::add_profile_extension_to_webview;
@@ -45,6 +47,11 @@ pub fn run() {
             return;
         }
     };
+
+    // If relaunched via Settings "Save & Restart", wait for the previous instance to exit cleanly
+    if let Some(old_pid) = launch_args.wait_pid {
+        wait_for_process_exit(old_pid, 6000);
+    }
 
     // Acquire per-profile single-instance Named Pipe lock BEFORE opening SQLite or WebView2
     let pipe_name = pipe_name_for_profile(&launch_args.profile_slug);
@@ -329,6 +336,7 @@ pub fn run() {
             commands::browser_window_toggle_maximize,
             commands::browser_window_close,
             commands::browser_window_start_dragging,
+            commands::relaunch_browser,
         ])
         .run(tauri::generate_context!())
         .expect("error while running BeyondCraft Browser");
