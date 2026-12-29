@@ -225,3 +225,20 @@ Catatan bug, root cause, dan resolusi teknis selama pengembangan dan verifikasi.
   2. Mematikan `SetIsWebMessageEnabled(false)` + `SetAreHostObjectsAllowed(false)` pada tab eksternal, membersihkan properti stub mati `window.chrome.webview` sebelum skrip halaman/iframe berjalan, serta menunda navigasi eksternal awal hingga seluruh COM hook aktif.
   3. Menonaktifkan remote Rust Google Suggest secara default (`google_suggest_enabled = false`), menghapus `PrivacySandboxAdsAPIsOverride` dari `--disable-features`, dan mengecualikan domain Cloudflare/reCAPTCHA/hCaptcha/Google Accounts di `WebResourceRequested`.
 - **Target Deadline:** 2026-12-29 (Selesai)
+
+
+## 17. [HIGH] Halaman Web Muncul Layar Hitam Kosong di BeyondCraft iOS Padahal Terbuka di Desktop — RESOLVED
+
+- **Location:** `apps/beyondcraft-ios/Sources/Engine/BrowserTab.swift`, `WebViewContainer.swift`, `apps/beyondcraft-ios/Sources/Views/BrowserRootView.swift`, `SettingsView.swift`, `apps/beyondcraft-ios/Resources/Cloudflare-DoH-iOS.mobileconfig`, `.github/workflows/beyondcraft-ios.yml`
+- **Severity:** High (Pengguna melihat layar hitam kosong tanpa pesan saat situs diblokir DNS ISP, menolak User-Agent `WKWebView`, atau WebContent crash)
+- **Status:** RESOLVED (v3.1.0 — tervalidasi lokal XML/Swift/YAML dan dibangun lewat Xcode 26.6 CI)
+- **Root Cause:**
+  1. `didFailProvisionalNavigation` / `didFail` pada `WebViewContainer.swift` tidak merender halaman error apa pun sehingga kegagalan DNS/TLS/server (termasuk blokir DNS ISP Indonesia yang pada Desktop otomatis teratasi lewat Cloudflare DoH) dibiarkan menampilkan background hitam kosong `#09090B`.
+  2. `WKWebViewConfiguration` belum mengatur `applicationNameForUserAgent` standar Safari iOS (`Version/18.0 Mobile/15E148 Safari/604.1`) sehingga sebagian situs menolak `WKWebView` telanjang, dan `wv.backgroundColor` hitam solid membuat dokumen HTML polos tampak hitam pekat.
+  3. `webViewWebContentProcessDidTerminate` belum ditangani sehingga jika iOS menghentikan proses WebContent pada situs berat, layar tetap hitam kosong.
+  4. iOS memerlukan profil native `com.apple.dnsSettings.managed` (`.mobileconfig`) lewat Safari agar Cloudflare DoH `1.1.1.1` aktif sistemik untuk `WKWebView` tanpa VPN.
+- **Solution:**
+  1. Menambahkan `TabLoadError` + `PageLoadErrorView` informatif (kode error iOS, URL gagal, tombol **Try Again**, **Pause Shield & Retry**, dan tombol 1-tap **Install Cloudflare 1.1.1.1 DoH Profile (Safari)** untuk error DNS/TLS).
+  2. Mengatur `config.applicationNameForUserAgent = "Version/18.0 Mobile/15E148 Safari/604.1"`, `wv.backgroundColor = .systemBackground`, serta pemulihan otomatis di `webViewWebContentProcessDidTerminate`.
+  3. Menambahkan profil standar Apple `Cloudflare-DoH-iOS.mobileconfig` (Cloudflare `1.1.1.1` DoH native, bukan VPN), memvalidasinya dengan `plutil -lint`, dan mempublikasikannya langsung di GitHub Release `ios-latest` berdampingan dengan `BeyondCraft-iOS.ipa`.
+- **Target Deadline:** 2026-12-29 (Selesai)

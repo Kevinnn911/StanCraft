@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>PayloadContent</key>
+	<array>
+		<dict>
+			<key>DNSSettings</key>
+			<dict>
+				<key>DNSProtocol</key>
+				<string>HTTPS</string>
+				<key>ServerAddresses</key>
+				<array>
+					<string>1.1.1.1</string>
+					<string>1.0.0.1</string>
+					<string>2606:4700:4700::1111</string>
+					<string>2606:4700:4700::1001</string>
+				</array>
+				<key>ServerURL</key>
+				<string>https://cloudflare-dns.com/dns-query</string>
+			</dict>
+			<key>PayloadDescription</key>
+			<string>Configures native iOS Encrypted DNS (DNS-over-HTTPS) using Cloudflare 1.1.1.1.</string>
+			<key>PayloadDisplayName</key>
+			<string>BeyondCraft Encrypted DNS (Cloudflare DoH)</string>
+			<key>PayloadIdentifier</key>
+			<string>com.craftbyalbert.beyondcraft.dns.cloudflare-doh.settings</string>
+			<key>PayloadType</key>
+			<string>com.apple.dnsSettings.managed</string>
+			<key>PayloadUUID</key>
+			<string>A4D8B912-3F1C-4E7B-9A21-6C8F4E2D1001</string>
+			<key>PayloadVersion</key>
+			<integer>1</integer>
+		</dict>
+	</array>
+	<key>PayloadDescription</key>
+	<string>Enables system-wide native Apple DNS-over-HTTPS (Cloudflare 1.1.1.1) for BeyondCraft iOS without VPN speed loss.</string>
+	<key>PayloadDisplayName</key>
+	<string>BeyondCraft Cloudflare DoH (1.1.1.1)</string>
+	<key>PayloadIdentifier</key>
+	<string>com.craftbyalbert.beyondcraft.dns.cloudflare-doh</string>
+	<key>PayloadOrganization</key>
+	<string>StanCraft / BeyondCraft</string>
+	<key>PayloadRemovalDisallowed</key>
+	<false/>
+	<key>PayloadType</key>
+	<string>Configuration</string>
+	<key>PayloadUUID</key>
+	<string>A4D8B912-3F1C-4E7B-9A21-6C8F4E2D1000</string>
+	<key>PayloadVersion</key>
+	<integer>1</integer>
+</dict>
+</plist>

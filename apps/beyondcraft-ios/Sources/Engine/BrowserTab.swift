@@ -4,6 +4,33 @@ import Foundation
 import UIKit
 import WebKit
 
+struct TabLoadError: Equatable {
+    let code: Int
+    let domain: String
+    let message: String
+    let failingURL: String
+
+    var isLikelyDNSOrNetworkBlock: Bool {
+        if domain == NSURLErrorDomain {
+            let dnsOrTlsCodes: Set<Int> = [
+                NSURLErrorTimedOut,
+                NSURLErrorCannotFindHost,
+                NSURLErrorCannotConnectToHost,
+                NSURLErrorNetworkConnectionLost,
+                NSURLErrorDNSLookupFailed,
+                NSURLErrorNotConnectedToInternet,
+                NSURLErrorSecureConnectionFailed,
+                NSURLErrorServerCertificateHasBadDate,
+                NSURLErrorServerCertificateUntrusted,
+                NSURLErrorServerCertificateHasUnknownRoot,
+                NSURLErrorServerCertificateNotYetValid
+            ]
+            return dnsOrTlsCodes.contains(code)
+        }
+        return false
+    }
+}
+
 @MainActor
 final class BrowserTab: ObservableObject, Identifiable {
     let id: UUID
@@ -16,10 +43,14 @@ final class BrowserTab: ObservableObject, Identifiable {
     @Published var canGoBack: Bool = false
     @Published var canGoForward: Bool = false
     @Published var desktopMode: Bool = false
+    @Published var loadError: TabLoadError?
 
     var lastActiveAt: Date = Date()
     private(set) var webView: WKWebView?
     private var observations: [NSKeyValueObservation] = []
+
+    // Standard Safari iOS compatibility token so sites do not reject bare WKWebView UAs.
+    private static let safariUserAgentToken = "Version/18.0 Mobile/15E148 Safari/604.1"
 
     var isNewTab: Bool {
         url == nil
@@ -51,9 +82,11 @@ final class BrowserTab: ObservableObject, Identifiable {
 
         let config = WKWebViewConfiguration()
         config.websiteDataStore = isPrivate ? .nonPersistent() : .default()
+        config.applicationNameForUserAgent = Self.safariUserAgentToken
         config.allowsInlineMediaPlayback = true
         config.allowsPictureInPictureMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = .all
+        config.preferences.javaScriptCanOpenWindowsAutomatically = false
         config.defaultWebpagePreferences.preferredContentMode = desktopMode ? .desktop : .mobile
 
         // Apply native WebKit Content Blocker with zero injected JS bridge on external pages.
@@ -68,8 +101,8 @@ final class BrowserTab: ObservableObject, Identifiable {
         wv.allowsLinkPreview = true
         wv.isFindInteractionEnabled = true
         wv.isOpaque = true
-        wv.backgroundColor = UIColor(red: 0.035, green: 0.035, blue: 0.043, alpha: 1.0)
-        wv.scrollView.backgroundColor = UIColor(red: 0.035, green: 0.035, blue: 0.043, alpha: 1.0)
+        wv.backgroundColor = .systemBackground
+        wv.scrollView.backgroundColor = .systemBackground
 
         attachObservers(to: wv)
         self.webView = wv
@@ -88,6 +121,7 @@ final class BrowserTab: ObservableObject, Identifiable {
     ) {
         self.url = target
         self.title = target.host ?? target.absoluteString
+        self.loadError = nil
         self.lastActiveAt = Date()
 
         let wv = ensureWebView(
@@ -107,6 +141,7 @@ final class BrowserTab: ObservableObject, Identifiable {
         releaseWebViewForMemoryPressure()
         url = nil
         title = "New Tab"
+        loadError = nil
         isLoading = false
         estimatedProgress = 0.0
         canGoBack = false
@@ -114,10 +149,12 @@ final class BrowserTab: ObservableObject, Identifiable {
     }
 
     func goBack() {
+        loadError = nil
         webView?.goBack()
     }
 
     func goForward() {
+        loadError = nil
         webView?.goForward()
     }
 
@@ -126,12 +163,18 @@ final class BrowserTab: ObservableObject, Identifiable {
         if isLoading {
             wv.stopLoading()
         } else {
-            wv.reload()
+            loadError = nil
+            if let current = wv.url ?? url {
+                wv.load(URLRequest(url: current))
+            } else {
+                wv.reload()
+            }
         }
     }
 
     func toggleDesktopMode() {
         desktopMode.toggle()
+        loadError = nil
         guard let wv = webView else { return }
         wv.configuration.defaultWebpagePreferences.preferredContentMode = desktopMode ? .desktop : .mobile
         if let current = wv.url ?? url {

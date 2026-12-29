@@ -1,6 +1,13 @@
 // File: apps/beyondcraft-ios/Sources/Views/BrowserRootView.swift
 
 import SwiftUI
+import UIKit
+
+enum BeyondCraftConstants {
+    static let cloudflareDoHProfileURL = URL(
+        string: "https://github.com/Kevinnn911/StanCraft/releases/download/ios-latest/Cloudflare-DoH-iOS.mobileconfig"
+    )
+}
 
 struct BrowserRootView: View {
     @ObservedObject var tabManager: TabManager
@@ -156,8 +163,156 @@ private struct ActiveTabContentView: View {
                 onOpenSettings: onOpenSettings
             )
         } else {
-            WebViewContainer(tab: tab, tabManager: tabManager)
-                .ignoresSafeArea(.container, edges: [])
+            ZStack {
+                WebViewContainer(tab: tab, tabManager: tabManager)
+                    .ignoresSafeArea(.container, edges: [])
+
+                if let error = tab.loadError {
+                    PageLoadErrorView(
+                        error: error,
+                        tab: tab,
+                        tabManager: tabManager,
+                        palette: palette
+                    )
+                }
+            }
         }
+    }
+}
+
+private struct PageLoadErrorView: View {
+    let error: TabLoadError
+    @ObservedObject var tab: BrowserTab
+    @ObservedObject var tabManager: TabManager
+    let palette: BeyondPalette
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                Spacer(minLength: 32)
+
+                HStack(spacing: 10) {
+                    Image(systemName: "wifi.exclamationmark")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundColor(palette.danger)
+                    Text("Page Could Not Load")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundColor(palette.foreground)
+                }
+
+                if !error.failingURL.isEmpty {
+                    Text(error.failingURL)
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundColor(palette.muted)
+                        .lineLimit(3)
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(error.message)
+                        .font(.system(size: 13))
+                        .foregroundColor(palette.foreground)
+
+                    Text("Code \(error.code) (\(error.domain))")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundColor(palette.muted)
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(palette.surface)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8)
+                        .stroke(palette.border, lineWidth: 1)
+                )
+                .cornerRadius(8)
+
+                if error.isLikelyDNSOrNetworkBlock {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("ISP DNS BLOCK DETECTED?")
+                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            .foregroundColor(palette.foreground)
+
+                        Text(
+                            "On Desktop, BeyondCraft uses Cloudflare 1.1.1.1 DoH automatically. On iOS, install the free native Cloudflare DoH DNS profile (not a VPN, zero speed loss) to open DNS-blocked websites."
+                        )
+                        .font(.system(size: 12))
+                        .foregroundColor(palette.muted)
+
+                        Button(action: {
+                            if let profileURL = BeyondCraftConstants.cloudflareDoHProfileURL {
+                                UIApplication.shared.open(profileURL, options: [:], completionHandler: nil)
+                            }
+                        }) {
+                            HStack(spacing: 8) {
+                                Image(systemName: "network")
+                                    .font(.system(size: 13, weight: .semibold))
+                                Text("Install Cloudflare 1.1.1.1 DoH Profile (Safari)")
+                                    .font(.system(size: 13, weight: .semibold))
+                            }
+                            .foregroundColor(palette.accentForeground)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
+                            .background(palette.accent)
+                            .cornerRadius(6)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(12)
+                    .background(palette.surface)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8)
+                            .stroke(palette.border, lineWidth: 1)
+                    )
+                    .cornerRadius(8)
+                }
+
+                HStack(spacing: 10) {
+                    Button(action: {
+                        tab.reloadOrStop()
+                    }) {
+                        Text("Try Again")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(palette.accentForeground)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
+                            .background(palette.accent)
+                            .cornerRadius(6)
+                    }
+                    .buttonStyle(.plain)
+
+                    if tabManager.activeTabShieldActive {
+                        Button(action: {
+                            tabManager.toggleShieldForActiveTab()
+                        }) {
+                            Text("Pause Shield & Retry")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundColor(palette.foreground)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 10)
+                                .background(palette.surface)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 6)
+                                        .stroke(palette.border, lineWidth: 1)
+                                )
+                                .cornerRadius(6)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                Button(action: {
+                    tab.resetToNewTab()
+                }) {
+                    Text("Back to New Tab")
+                        .font(.system(size: 12, weight: .medium, design: .monospaced))
+                        .foregroundColor(palette.muted)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 18)
+            .padding(.bottom, 24)
+        }
+        .background(palette.background)
     }
 }

@@ -50,4 +50,9 @@ Pilih salah satu metode gratis di bawah (memakai Apple ID biasa, bukan trial —
 
 ## Bonus: Encrypted DNS Cloudflare `1.1.1.1` Native di iPhone (Tanpa VPN)
 Di iOS, DNS-over-HTTPS (DoH) dikelola langsung oleh sistem sehingga berlaku otomatis untuk BeyondCraft iOS tanpa mengurangi kecepatan jaringan:
-- Anda bisa membuka **Settings -> Encrypted DNS on iOS** di dalam BeyondCraft iOS, atau menggunakan profil DNS terenkripsi resmi (DNS-over-HTTPS `https://cloudflare-dns.com/dns-query`) melalui **Settings -> General -> VPN & Device Management -> DNS**.
+1. Buka link profil DoH resmi repo ini di **Safari iPhone**:
+   `https://github.com/Kevinnn911/StanCraft/releases/download/ios-latest/Cloudflare-DoH-iOS.mobileconfig`
+   *(atau ketuk **Settings -> Encrypted DNS on iOS -> Install Cloudflare 1.1.1.1 DoH Profile** di dalam BeyondCraft iOS)*.
+2. Ketuk **Allow (Izinkan)** saat Safari mengunduh profil konfigurasi.
+3. Buka **Settings -> Profile Downloaded** (atau **General -> VPN & Device Management**) -> pilih **BeyondCraft Cloudflare DoH (1.1.1.1)** -> ketuk **Install**.
+4. Selesai! Pastikan status **DNS** di *VPN & Device Management* aktif pada **BeyondCraft Cloudflare DoH (1.1.1.1)** — seluruh situs yang diblokir DNS ISP akan langsung terbuka seperti BeyondCraft Desktop tanpa VPN.

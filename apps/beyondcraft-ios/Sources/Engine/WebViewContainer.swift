@@ -51,8 +51,17 @@ struct WebViewContainer: UIViewRepresentable {
         }
 
         @objc func handleRefresh(_ sender: UIRefreshControl) {
+            tab?.loadError = nil
             tab?.webView?.reload()
             sender.endRefreshing()
+        }
+
+        func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+            tab?.loadError = nil
+        }
+
+        func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+            tab?.loadError = nil
         }
 
         func webView(
@@ -93,6 +102,7 @@ struct WebViewContainer: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             webView.scrollView.refreshControl?.endRefreshing()
+            tab?.loadError = nil
             guard let currentURL = webView.url?.absoluteString,
                   let tab = self.tab,
                   let tabManager = self.tabManager else { return }
@@ -105,6 +115,7 @@ struct WebViewContainer: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
             webView.scrollView.refreshControl?.endRefreshing()
+            recordNavigationError(error, webView: webView)
         }
 
         func webView(
@@ -113,6 +124,12 @@ struct WebViewContainer: UIViewRepresentable {
             withError error: Error
         ) {
             webView.scrollView.refreshControl?.endRefreshing()
+            recordNavigationError(error, webView: webView)
+        }
+
+        // Automatically recover instead of leaving a blank screen if iOS terminates WebContent.
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            webView.reload()
         }
 
         // Handle target="_blank" and window.open while blocking streaming pop-under ad networks.
@@ -141,6 +158,29 @@ struct WebViewContainer: UIViewRepresentable {
                 tabManager.openNewTab(url: url, isPrivate: tab.isPrivate, select: true)
             }
             return nil
+        }
+
+        private func recordNavigationError(_ error: Error, webView: WKWebView) {
+            let nsErr = error as NSError
+            // Ignore benign cancellation and policy-redirect errors.
+            if nsErr.domain == NSURLErrorDomain && nsErr.code == NSURLErrorCancelled {
+                return
+            }
+            if nsErr.domain == "WebKitErrorDomain" && (nsErr.code == 102 || nsErr.code == 204) {
+                return
+            }
+
+            let failing = (nsErr.userInfo[NSURLErrorFailingURLStringErrorKey] as? String)
+                ?? webView.url?.absoluteString
+                ?? tab?.url?.absoluteString
+                ?? ""
+
+            tab?.loadError = TabLoadError(
+                code: nsErr.code,
+                domain: nsErr.domain,
+                message: nsErr.localizedDescription,
+                failingURL: failing
+            )
         }
     }
 }

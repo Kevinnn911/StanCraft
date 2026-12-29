@@ -1,6 +1,7 @@
 // File: apps/beyondcraft-ios/Sources/Views/SettingsView.swift
 
 import SwiftUI
+import UIKit
 
 struct SettingsView: View {
     @ObservedObject var tabManager: TabManager
@@ -122,18 +123,17 @@ struct SettingsView: View {
 
                 Section("Encrypted DNS on iOS (Cloudflare DoH)") {
                     Text(
-                        "iOS applies DNS-over-HTTPS at the system level. For encrypted Cloudflare 1.1.1.1 DNS across BeyondCraft without VPN overhead, install an Apple-signed iOS DoH profile or enable Encrypted DNS in iOS Settings."
+                        "iOS applies DNS-over-HTTPS at the system level. Install the free Cloudflare 1.1.1.1 DoH profile via Safari (not a VPN, zero speed loss), then enable it in iOS Settings -> General -> VPN & Device Management -> Profile Downloaded."
                     )
                     .font(.system(size: 12))
                     .foregroundColor(palette.muted)
 
                     Button(action: {
-                        if let url = URL(string: "https://one.one.one.one/dns/") {
-                            onOpenURL(url)
-                            onDismiss()
+                        if let profileURL = BeyondCraftConstants.cloudflareDoHProfileURL {
+                            UIApplication.shared.open(profileURL, options: [:], completionHandler: nil)
                         }
                     }) {
-                        Label("Open Cloudflare 1.1.1.1 DNS Guide", systemImage: "network")
+                        Label("Install Cloudflare 1.1.1.1 DoH Profile", systemImage: "network")
                     }
                 }
 
@@ -149,7 +149,7 @@ struct SettingsView: View {
                     HStack {
                         Text("BeyondCraft iOS")
                         Spacer()
-                        Text("v3.0.0")
+                        Text("v3.1.0")
                             .font(.system(.body, design: .monospaced))
                             .foregroundColor(palette.muted)
                     }

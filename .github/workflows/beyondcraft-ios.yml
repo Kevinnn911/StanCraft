@@ -81,14 +81,16 @@ jobs:
           cp -R "$APP_PATH" dist-ios/Payload/BeyondCraft.app
           rm -rf dist-ios/Payload/BeyondCraft.app/_CodeSignature
 
-          # Verify arm64 binary, Info.plist, compiled asset catalog, and shield rules.
+          # Verify arm64 binary, Info.plist, compiled asset catalog, shield rules, and DoH profile.
           file dist-ios/Payload/BeyondCraft.app/BeyondCraft | grep -q "arm64"
           plutil -lint dist-ios/Payload/BeyondCraft.app/Info.plist
+          plutil -lint apps/beyondcraft-ios/Resources/Cloudflare-DoH-iOS.mobileconfig
           test -f dist-ios/Payload/BeyondCraft.app/ContentBlockerRules.json
           test -f dist-ios/Payload/BeyondCraft.app/Assets.car
 
+          cp apps/beyondcraft-ios/Resources/Cloudflare-DoH-iOS.mobileconfig dist-ios/Cloudflare-DoH-iOS.mobileconfig
           (cd dist-ios && zip -qr BeyondCraft-iOS.ipa Payload)
-          ls -lh dist-ios/BeyondCraft-iOS.ipa
+          ls -lh dist-ios/BeyondCraft-iOS.ipa dist-ios/Cloudflare-DoH-iOS.mobileconfig
           shasum -a 256 dist-ios/BeyondCraft-iOS.ipa | tee dist-ios/BeyondCraft-iOS.ipa.sha256
 
       - name: Upload BeyondCraft-iOS.ipa artifact
@@ -98,6 +100,7 @@ jobs:
           path: |
             dist-ios/BeyondCraft-iOS.ipa
             dist-ios/BeyondCraft-iOS.ipa.sha256
+            dist-ios/Cloudflare-DoH-iOS.mobileconfig
           retention-days: 90
 
       - name: Publish direct-download GitHub Release
@@ -127,10 +130,10 @@ jobs:
             > dist-ios/release-notes.md
 
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" dist-ios/BeyondCraft-iOS.ipa dist-ios/BeyondCraft-iOS.ipa.sha256 --clobber
+            gh release upload "$RELEASE_TAG" dist-ios/BeyondCraft-iOS.ipa dist-ios/BeyondCraft-iOS.ipa.sha256 dist-ios/Cloudflare-DoH-iOS.mobileconfig --clobber
             gh release edit "$RELEASE_TAG" --title "$RELEASE_TITLE" --notes-file dist-ios/release-notes.md
           else
-            gh release create "$RELEASE_TAG" dist-ios/BeyondCraft-iOS.ipa dist-ios/BeyondCraft-iOS.ipa.sha256 \
+            gh release create "$RELEASE_TAG" dist-ios/BeyondCraft-iOS.ipa dist-ios/BeyondCraft-iOS.ipa.sha256 dist-ios/Cloudflare-DoH-iOS.mobileconfig \
               --title "$RELEASE_TITLE" \
               --notes-file dist-ios/release-notes.md
           fi
